@@ -5,13 +5,16 @@ const IMAGE_HEADER_SIZE = 32;
 const ACK_SEQUENCE = 0x06;
 const START = 0xaa;
 const END = 0x55;
+const EXPERIMENTAL_URL = 'firmware/rt950-pro-digital-experimental.btf';
+const EXPERIMENTAL_SHA256 = 'c18e53f5ab7d49b37842785edff247cc1edaeb0fa15d012bd7b40bd4ac80428a';
 
 const command = { identify: 0x0a, imageHeader: 0x02, blockCount: 0x04, block: 0x03, finish: 0x45 };
-const elements = Object.fromEntries(['firmware-file', 'file-details', 'connect-button', 'disconnect-button', 'connection-status', 'flash-button', 'progress', 'progress-label', 'activity-log', 'clear-log-button'].map((id) => [id, document.getElementById(id)]));
+const elements = Object.fromEntries(['firmware-file', 'experimental-button', 'file-details', 'connect-button', 'disconnect-button', 'connection-status', 'flash-button', 'progress', 'progress-label', 'activity-log', 'clear-log-button'].map((id) => [id, document.getElementById(id)]));
 
 let port;
 let firmware;
 let busy = false;
+let loading = false;
 let pendingBytes = new Uint8Array();
 
 function log(message) {
@@ -88,9 +91,37 @@ async function sendCommand(commandId, sequence, payload) {
 }
 
 function updateControls() {
+  elements['firmware-file'].disabled = busy || loading;
+  elements['experimental-button'].disabled = busy || loading;
   elements['connect-button'].disabled = Boolean(port) || busy;
   elements['disconnect-button'].disabled = !port || busy;
-  elements['flash-button'].disabled = !port || !firmware || busy;
+  elements['flash-button'].disabled = !port || !firmware || busy || loading;
+}
+
+async function selectFirmware(label, read) {
+  if (busy || loading) return;
+  firmware = undefined;
+  elements.progress.value = 0;
+  elements['progress-label'].textContent = 'Waiting for a firmware file and radio.';
+  if (!read) {
+    elements['file-details'].textContent = 'No firmware selected.';
+    updateControls();
+    return;
+  }
+  loading = true;
+  elements['file-details'].textContent = `Loading ${label}…`;
+  updateControls();
+  try {
+    firmware = new Uint8Array(await read());
+    elements['file-details'].textContent = `${label} — ${firmware.length.toLocaleString()} bytes (${Math.ceil(firmware.length / BLOCK_SIZE)} blocks)`;
+    elements['progress-label'].textContent = port ? 'Ready to flash.' : 'Ready to flash after connecting the radio.';
+  } catch (error) {
+    elements['file-details'].textContent = `Firmware selection failed: ${error.message}`;
+    log(`Firmware selection failed: ${error.message}`);
+  } finally {
+    loading = false;
+    updateControls();
+  }
 }
 
 async function disconnect() {
@@ -102,7 +133,7 @@ async function disconnect() {
 }
 
 async function flash() {
-  if (!firmware || !port) return;
+  if (!firmware || !port || busy || loading) return;
   const blocks = Math.ceil(firmware.length / BLOCK_SIZE);
   if (firmware.length < IMAGE_HEADER_OFFSET + IMAGE_HEADER_SIZE || blocks > 0x10000) {
     throw new Error(`Expected a .btf image between ${IMAGE_HEADER_OFFSET + IMAGE_HEADER_SIZE} and ${BLOCK_SIZE * 0x10000} bytes.`);
@@ -128,12 +159,23 @@ async function flash() {
   } finally { busy = false; updateControls(); }
 }
 
-elements['firmware-file'].addEventListener('change', async ({ target }) => {
+elements['firmware-file'].addEventListener('change', ({ target }) => {
   const [file] = target.files;
-  firmware = file ? new Uint8Array(await file.arrayBuffer()) : undefined;
-  elements['file-details'].textContent = file ? `${file.name} — ${firmware.length.toLocaleString()} bytes (${Math.ceil(firmware.length / BLOCK_SIZE)} blocks)` : 'No firmware selected.';
-  elements.progress.value = 0; elements['progress-label'].textContent = file ? 'Ready to flash after connecting the radio.' : 'Waiting for a firmware file and radio.';
-  updateControls();
+  return selectFirmware(file?.name, file ? () => file.arrayBuffer() : null);
+});
+
+elements['experimental-button'].addEventListener('click', () => {
+  if (busy || loading) return;
+  elements['firmware-file'].value = '';
+  return selectFirmware('RT-950 Pro Digital Firmware (Experimental)', async () => {
+    const response = await fetch(EXPERIMENTAL_URL);
+    if (!response.ok) throw new Error(`Experimental image download returned HTTP ${response.status}.`);
+    const data = await response.arrayBuffer();
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    const hex = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    if (hex !== EXPERIMENTAL_SHA256) throw new Error('The experimental image failed its integrity check.');
+    return data;
+  });
 });
 
 elements['connect-button'].addEventListener('click', async () => {

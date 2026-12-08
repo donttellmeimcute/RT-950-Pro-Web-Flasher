@@ -15,7 +15,7 @@ function crc16(bytes) {
   return crc;
 }
 
-function harness() {
+function harness(fetch) {
   const nodes = new Map();
   const frames = [];
   let ack;
@@ -34,10 +34,14 @@ function harness() {
     }) },
   };
   const context = vm.createContext({
-    Uint8Array, TextEncoder, setTimeout, clearTimeout,
+    Uint8Array, TextEncoder, setTimeout, clearTimeout, crypto, fetch,
     navigator: {},
     document: { getElementById(id) {
-      if (!nodes.has(id)) nodes.set(id, { textContent: '', addEventListener() {} });
+      if (!nodes.has(id)) nodes.set(id, {
+        textContent: '',
+        events: {},
+        addEventListener(name, handler) { this.events[name] = handler; },
+      });
       return nodes.get(id);
     } },
   });
@@ -47,6 +51,8 @@ function harness() {
   return {
     frames,
     nodes,
+    chooseExperimental() { return nodes.get('experimental-button').events.click(); },
+    clickFlash() { return nodes.get('flash-button').events.click(); },
     flash(image) {
       context.testImage = image;
       return vm.runInContext('firmware = testImage; flash()', context);
@@ -54,9 +60,16 @@ function harness() {
   };
 }
 
-async function verifyTransfer(image) {
-  const { flash, frames, nodes } = harness();
-  await flash(image);
+async function verifyTransfer(image, session = harness(), useSelector = false) {
+  const { flash, frames, nodes, chooseExperimental, clickFlash } = session;
+  if (useSelector) {
+    await chooseExperimental();
+    assert.match(nodes.get('file-details').textContent, /Digital Firmware \(Experimental\)/);
+    assert.equal(nodes.get('flash-button').disabled, false);
+    await clickFlash();
+  } else {
+    await flash(image);
+  }
   const count = Math.ceil(image.length / 1024);
   assert.equal(frames.length, count + 4);
   assert.deepEqual(frames.map(frame => frame[1]), [0x0a, 2, 4, ...Array(count).fill(3), 0x45]);
@@ -91,6 +104,30 @@ for (const size of [1024, 1025, 385824]) {
 
 test('existing aligned backup firmware is transferred unchanged', async () => {
   await verifyTransfer(readFileSync(join(__dirname, '..', 'rt950pro_flash_backup_restore.btf')));
+});
+
+const experimental = readFileSync(join(__dirname, '..', 'firmware', 'rt950-pro-digital-experimental.btf'));
+
+function download(image) {
+  return async (url) => {
+    assert.equal(url, 'firmware/rt950-pro-digital-experimental.btf');
+    return new Response(image);
+  };
+}
+
+test('experimental selector verifies and transfers the bundled BTF', async () => {
+  await verifyTransfer(experimental, harness(download(experimental)), true);
+});
+
+test('experimental selector rejects a changed BTF before any serial writes', async () => {
+  const damaged = Buffer.from(experimental);
+  damaged[0x800] ^= 1;
+  const { chooseExperimental, clickFlash, frames, nodes } = harness(download(damaged));
+  await chooseExperimental();
+  assert.match(nodes.get('file-details').textContent, /failed its integrity check/);
+  assert.equal(nodes.get('flash-button').disabled, true);
+  await clickFlash();
+  assert.equal(frames.length, 0);
 });
 
 for (const size of [0, 1023, 1024 * 65536 + 1]) {

@@ -27,6 +27,8 @@
 
     <section class="card" aria-labelledby="image-title">
       <h2 id="image-title">1. Select firmware</h2>
+      <button id="experimental-button" type="button" class="secondary" aria-describedby="experimental-details">Select Digital Firmware (Experimental)</button>
+      <p id="experimental-details">RT-950 Pro only. Includes M17, DMR, YSF DN, D-STAR DV and P25 reception. RF operation still needs hardware testing. <a href="firmware/rt950-digital-source.patch">Source patch</a></p>
       <label class="file-picker" for="firmware-file">
         <span>Choose a <code>.btf</code> firmware file</span>
         <input id="firmware-file" type="file" accept=".btf,application/octet-stream">
@@ -56,6 +58,9 @@
       <div class="section-heading"><h2 id="log-title">Activity</h2><button id="clear-log-button" class="text-button" type="button">Clear</button></div>
       <pre id="activity-log" aria-live="polite">Ready.</pre>
     </section>
+    <footer>
+      <p>Original flasher by <a href="https://github.com/nicsure/RT-950-Pro-Web-Flasher">nicsure</a>. Experimental firmware based on <a href="https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware">Hertzz58's RT-950 Pro firmware</a>.</p>
+    </footer>
   </main>
   <script type="module" src="app.js"></script>
 </body>

@@ -2,13 +2,18 @@
 
 A browser-only firmware flasher for the Radtel RT-950 Pro handheld transceiver. It reproduces the framed bootloader protocol observed in `serial-communication-log.txt` to write `.btf` firmware images through Web Serial.
 
+The original flasher is by [nicsure](https://github.com/nicsure/RT-950-Pro-Web-Flasher).
+This fork adds a selectable [experimental digital firmware](firmware/README.md)
+based on [Hertzz58's RT-950 Pro firmware](https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware).
+
 ## Host Locally
 1. Serve this directory from **localhost or HTTPS** (Web Serial requires a secure context), for example: `python3 -m http.server 8000`.
 2. Open the local site in a current Chromium-based browser (Chrome or Edge). for example: `https://localhost:8000/`
 
 ## Or Run via the Web Directly
-1. Click this GitHub Pages link
-   https://nicsure.github.io/RT-950-Pro-Web-Flasher/
+Open [this fork's flasher](https://donttellmeimcute.github.io/RT-950-Pro-Web-Flasher/)
+and choose **Select Digital Firmware (Experimental)**. The
+[original flasher](https://nicsure.github.io/RT-950-Pro-Web-Flasher/) is also available.
    
 ---
 
