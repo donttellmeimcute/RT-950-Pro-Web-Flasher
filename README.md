@@ -6,6 +6,13 @@ The original flasher is by [nicsure](https://github.com/nicsure/RT-950-Pro-Web-F
 This fork adds a selectable [experimental digital firmware](firmware/README.md)
 based on [Hertzz58's RT-950 Pro firmware](https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware).
 
+The experimental image supports the [main Web CPS editor](https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/)
+through its native RT-950 configuration protocol. It implements digital PTT
+transmission for M17, DMR, P25 Phase 1, YSF DN, YSF VW and D-STAR, using
+calibrated Low power. See the [firmware guide](firmware/README.md) for the
+mode limits, setup and software test evidence. Physical radio operation is
+still experimental and has not been verified on an RT-950 Pro.
+
 ## Host Locally
 1. Serve this directory from **localhost or HTTPS** (Web Serial requires a secure context), for example: `python3 -m http.server 8000`.
 2. Open the local site in a current Chromium-based browser (Chrome or Edge). for example: `https://localhost:8000/`
