@@ -71,7 +71,7 @@ Physical flashing and RF operation on this hardware remain unverified.
 SHA-256 for `rt950-pro-digital-experimental.btf`
 
 ```text
-cb833d875e9cdcd4a3c5746e1739f8eb549f7a65db1c475298f515dad82a11a9
+afe03f42fafa87f1e9478edbd50d2e25045747375c4d495f06c50bd22a8ae010
 ```
 
 ## Corresponding source
@@ -86,6 +86,7 @@ The supplied image was built with xPack Arm GNU Toolchain 14.2.1-1.1.
 ```sh
 make digital-firmware
 make test-rt950-cps test-dmr-waveform
+python tools/test_display.py build/digital-firmware/rt950-custom.elf
 python tools/test_digital_voice.py build/digital-firmware/rt950-custom.elf
 python tools/test_wide_voice_tx.py build/digital-firmware/rt950-custom.elf
 make btf BUILD_DIR=build/digital-firmware DV_APP=1 DV_SPEAKER=1 DV_DMR_TX=1 DV_M17_RF=1
@@ -94,16 +95,14 @@ make btf BUILD_DIR=build/digital-firmware DV_APP=1 DV_SPEAKER=1 DV_DMR_TX=1 DV_M
 Use the build's default BTF key. Pad the resulting BTF to a multiple of
 1024 bytes with byte `0xff` before comparing the hash above.
 
-## Display compatibility fix — source update pending rebuild
+## Display compatibility
 
-The digital source patch now includes an embedded 8x8 ASCII-font fallback for
-all UI text. This bypasses the factory SPI font tables, which are the suspected
-source of the corrupted labels seen in the submitted RT-950 Pro video. The
-LCD controller and splash path remain unchanged. This is a conservative
-readability workaround; it trades the OEM large frequency typography for a
-uniform 8x8 font.
+The bundled image draws labels and VFO frequencies from an ASCII bitmap in
+the MCU firmware. It no longer needs the factory SPI font tables. The active
+frequency uses 24-pixel digits, the secondary frequency uses 16-pixel digits,
+and both use a decimal point. Installing this update does not require a
+factory reset or a NAND restore.
 
-**Important:** the downloadable BTF above has not yet been rebuilt with this
-source change. Do not treat the existing BTF hash as containing the display
-fix. A matching ARM firmware build and a physical-radio screen check are still
-required before publishing a replacement image.
+The display regression test checks the RGB565 pixel stream produced by the
+compiled ARM firmware for both VFO readouts, small labels and glyphs at the
+screen edge. Confirmation on a physical RT-950 Pro is still pending.

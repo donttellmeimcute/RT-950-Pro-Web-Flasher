@@ -4028,7 +4028,7 @@ index 0000000..4442fb7
 +    return true;
 +}
 diff --git a/src/app/display.c b/src/app/display.c
-index 1f1de9b..6bca4f3 100644
+index 1f1de9b..3a2400d 100644
 --- a/src/app/display.c
 +++ b/src/app/display.c
 @@ -18,6 +18,11 @@
@@ -4064,11 +4064,38 @@ index 1f1de9b..6bca4f3 100644
      /* Menu overlay takes priority regardless of display mode */
      if (menu_get_state() != MENU_STATE_CLOSED) {
          menu_draw();
-@@ -395,7 +414,11 @@ void display_update(void)
+@@ -395,34 +414,11 @@ void display_update(void)
  /* CTCSS tone table (tenths of Hz) from bk4829.c */
  extern const uint16_t ctcss_tone_table[];
  
 -static const char *mod_names[] = { "FM", "AM", "USB", "LSB" };
+-
+-/*
+- * format_freq_display - Format freq_hz into "XXX.XXX" for FONT_DISPLAY.
+- * FONT_DISPLAY only covers '0'-'9' and ':' (0x30-0x3A).
+- * We use ':' as the decimal point glyph.
+- */
+-static void format_freq_display(uint32_t freq_hz, char *buf, uint8_t size)
+-{
+-    uint32_t mhz = freq_hz / 1000000;
+-    uint32_t khz = (freq_hz / 1000) % 1000;
+-    uint8_t i = 0;
+-
+-    /* MHz part (up to 3 digits) */
+-    if (mhz >= 100 && i < size - 1) buf[i++] = (char)('0' + (mhz / 100));
+-    if (mhz >= 10  && i < size - 1) buf[i++] = (char)('0' + ((mhz / 10) % 10));
+-    if (i < size - 1) buf[i++] = (char)('0' + (mhz % 10));
+-
+-    /* Decimal point - ':' is 0x3A, within FONT_DISPLAY range */
+-    if (i < size - 1) buf[i++] = ':';
+-
+-    /* kHz part (3 digits, zero-padded) */
+-    if (i < size - 1) buf[i++] = (char)('0' + (khz / 100));
+-    if (i < size - 1) buf[i++] = (char)('0' + ((khz / 10) % 10));
+-    if (i < size - 1) buf[i++] = (char)('0' + (khz % 10));
+-
+-    buf[i] = '\0';
+-}
 +static const char *mod_names[] = { "FM", "AM", "USB", "LSB"
 +#ifdef DV_APP
 +    , "M17", "DMR", "DMR Inv", "P25", "YSF DN", "D-STAR", "YSF VW"
@@ -4076,8 +4103,8 @@ index 1f1de9b..6bca4f3 100644
 +};
  
  /*
-  * format_freq_display - Format freq_hz into "XXX.XXX" for FONT_DISPLAY.
-@@ -505,7 +528,14 @@ void display_draw_status_bar(void)
+  * format_freq_text - Format freq_hz as "XXX.XXX" for regular text fonts.
+@@ -505,7 +501,14 @@ void display_draw_status_bar(void)
              blink++;
              tx_color = (blink & 0x04) ? COLOR_RED : COLOR_YELLOW;
          }
@@ -4092,7 +4119,7 @@ index 1f1de9b..6bca4f3 100644
      } else {
          font_draw_string(FONT_SMALL, 2, 4, "RX", COLOR_GREEN, COLOR_BLACK);
      }
-@@ -549,7 +579,7 @@ void display_draw_status_bar(void)
+@@ -549,7 +552,7 @@ void display_draw_status_bar(void)
      /* Center: active VFO label + dual-watch indicator */
      {
          radio_vfo_t active = vfo_get_active();
@@ -4101,7 +4128,7 @@ index 1f1de9b..6bca4f3 100644
  
          /* Highlight VFO label in cyan if DW has switched RX focus */
          uint16_t vfo_col = COLOR_YELLOW;
-@@ -645,20 +675,24 @@ void display_draw_vfo_a(void)
+@@ -645,20 +648,24 @@ void display_draw_vfo_a(void)
  
      radio_vfo_t active = vfo_get_active();
      const vfo_state_t *vfo = vfo_get_state(active);
@@ -4128,7 +4155,7 @@ index 1f1de9b..6bca4f3 100644
              label[0] = 'C'; label[1] = 'H'; label[2] = ' ';
              if (ch >= 100)
                  label[3] = (char)('0' + (ch / 100));
-@@ -669,6 +703,15 @@ void display_draw_vfo_a(void)
+@@ -669,13 +676,22 @@ void display_draw_vfo_a(void)
              label[6] = '\0';
              font_draw_string(FONT_SMALL, 4, LAYOUT_VFO_A_Y + 4,
                               label, COLOR_ORANGE, COLOR_BLACK);
@@ -4144,7 +4171,15 @@ index 1f1de9b..6bca4f3 100644
          }
      }
  
-@@ -689,7 +732,7 @@ void display_draw_vfo_a(void)
+     /* Large frequency display - centered */
+     {
+         char freq_str[12];
+-        format_freq_display(vfo->freq_hz, freq_str, sizeof(freq_str));
++        format_freq_text(vfo->freq_hz, freq_str, sizeof(freq_str));
+ 
+         uint16_t w = font_string_width(FONT_DISPLAY, freq_str);
+         uint16_t x = (LCD_WIDTH > w) ? (LCD_WIDTH - w) / 2 : 0;
+@@ -689,7 +705,7 @@ void display_draw_vfo_a(void)
          uint16_t x = 4;
  
          /* Modulation mode */
@@ -4153,7 +4188,7 @@ index 1f1de9b..6bca4f3 100644
              mod_names[vfo->modulation] : "??";
          font_draw_string(FONT_MEDIUM, x, y, mod, COLOR_YELLOW, COLOR_BLACK);
          x += font_string_width(FONT_MEDIUM, mod) + 8;
-@@ -758,7 +801,7 @@ void display_draw_vfo_b(void)
+@@ -758,7 +774,7 @@ void display_draw_vfo_b(void)
          uint16_t y = LAYOUT_VFO_B_Y + LAYOUT_VFO_B_H - 20;
          uint16_t x = 4;
  
@@ -4162,7 +4197,7 @@ index 1f1de9b..6bca4f3 100644
              mod_names[vfo->modulation] : "??";
          font_draw_string(FONT_SMALL, x, y, mod, COLOR_DARK_GRAY, COLOR_BLACK);
          x += font_string_width(FONT_SMALL, mod) + 6;
-@@ -816,7 +859,12 @@ void display_draw_smeter(void)
+@@ -816,7 +832,12 @@ void display_draw_smeter(void)
      /* Read RSSI from active VFO's chip */
      radio_vfo_t active = vfo_get_active();
      const vfo_state_t *vfo = vfo_get_state(active);
@@ -4176,7 +4211,7 @@ index 1f1de9b..6bca4f3 100644
  
      /*
       * EMA smoothing - fast attack, slow decay (~500 ms effective window
-@@ -885,6 +933,12 @@ void display_draw_info_bar(void)
+@@ -885,6 +906,12 @@ void display_draw_info_bar(void)
  
      /* Separator line */
      lcd_fill_rect(0, LAYOUT_INFO_Y, LCD_WIDTH, 1, COLOR_DARK_GRAY);
@@ -6841,7 +6876,7 @@ index 0000000..6d054e0
 +        fill_half(status == half ? 0 : PLAY_BLOCK);
 +}
 diff --git a/src/drivers/lcd.c b/src/drivers/lcd.c
-index e45d0c9..4e06cf6 100644
+index e45d0c9..ec16e08 100644
 --- a/src/drivers/lcd.c
 +++ b/src/drivers/lcd.c
 @@ -20,6 +20,9 @@
@@ -6862,6 +6897,101 @@ index e45d0c9..4e06cf6 100644
 +        if ((i & 1023u) == 1023u)
 +            digital_radio_service_rx();
 +#endif
+     }
+ }
+ 
+@@ -264,72 +271,47 @@ static const uint8_t font8x8[] = {
+     /* 0x7E ~     */ 0x00,0x00,0x32,0x4C,0x00,0x00,0x00,0x00,
+ };
+ 
+-/* Draw a single 8x8 character at pixel position (x, y) */
+-static void lcd_draw_char(uint16_t x, uint16_t y, char ch,
+-                          uint16_t fg, uint16_t bg)
++/* Expand each bitmap pixel into a square directly on the LCD bus. */
++void lcd_draw_glyph(uint16_t x, uint16_t y, char ch, uint8_t scale,
++                    uint16_t fg, uint16_t bg)
+ {
++    uint16_t side = 8u * scale;
++    if (side == 0 || x + side > LCD_WIDTH || y + side > LCD_HEIGHT)
++        return;
++
+     if (ch < 0x20 || ch > 0x7E) ch = ' ';
+     const uint8_t *glyph = &font8x8[(ch - 0x20) * 8];
+ 
+-    lcd_set_window(x, y, x + 7, y + 7);
++    lcd_set_window(x, y, x + side - 1, y + side - 1);
+     lcd_gram_write();
+-
+-    for (int row = 0; row < 8; row++) {
+-        uint8_t bits = glyph[row];
+-        for (int col = 0; col < 8; col++) {
+-            uint16_t c = (bits & 0x80) ? fg : bg;
+-            lcd_write_data(c >> 8);
+-            lcd_write_data(c & 0xFF);
+-            bits <<= 1;
++    for (unsigned row = 0; row < 8; ++row) {
++        for (unsigned dy = 0; dy < scale; ++dy) {
++            for (unsigned col = 0; col < 8; ++col) {
++                uint16_t color = (glyph[row] & (0x80u >> col)) ? fg : bg;
++                for (unsigned dx = 0; dx < scale; ++dx) {
++                    lcd_write_data(color >> 8);
++                    lcd_write_data(color & 0xFF);
++                }
++            }
+         }
+     }
+ }
+ 
+-/* Draw a string at 1x scale (8px tall) */
+ void lcd_draw_string(uint16_t x, uint16_t y, const char *str,
+                      uint16_t fg, uint16_t bg)
+ {
+-    while (*str) {
+-        lcd_draw_char(x, y, *str, fg, bg);
++    while (*str && x + 8 <= LCD_WIDTH) {
++        lcd_draw_glyph(x, y, *str++, 1, fg, bg);
+         x += 8;
+-        str++;
+-    }
+-}
+-
+-/* Draw a single character at 2x scale (16x16 pixels) */
+-static void lcd_draw_char_2x(uint16_t x, uint16_t y, char ch,
+-                              uint16_t fg, uint16_t bg)
+-{
+-    if (ch < 0x20 || ch > 0x7E) ch = ' ';
+-    const uint8_t *glyph = &font8x8[(ch - 0x20) * 8];
+-
+-    lcd_set_window(x, y, x + 15, y + 15);
+-    lcd_gram_write();
+-
+-    for (int row = 0; row < 8; row++) {
+-        uint8_t bits = glyph[row];
+-        /* Each glyph row emits two screen rows */
+-        for (int dup = 0; dup < 2; dup++) {
+-            uint8_t b = bits;
+-            for (int col = 0; col < 8; col++) {
+-                uint16_t c = (b & 0x80) ? fg : bg;
+-                uint8_t hi = c >> 8, lo = c & 0xFF;
+-                lcd_write_data(hi); lcd_write_data(lo);
+-                lcd_write_data(hi); lcd_write_data(lo);
+-                b <<= 1;
+-            }
+-        }
+     }
+ }
+ 
+-/* Draw a string at 2x scale (16px tall) */
+ void lcd_draw_string_2x(uint16_t x, uint16_t y, const char *str,
+-                         uint16_t fg, uint16_t bg)
++                        uint16_t fg, uint16_t bg)
+ {
+-    while (*str) {
+-        lcd_draw_char_2x(x, y, *str, fg, bg);
++    while (*str && x + 16 <= LCD_WIDTH) {
++        lcd_draw_glyph(x, y, *str++, 2, fg, bg);
+         x += 16;
+-        str++;
      }
  }
  
@@ -15301,28 +15431,22 @@ index 0000000..5afeff5
 +    print("VW, P25 and DN short PTT, voice DAC/RX/decoder and DMA fault tests passed")
 
 diff --git a/src/app/font.c b/src/app/font.c
-index 0000000..0000000 100644
+index fa8c6d6..9144804 100644
 --- a/src/app/font.c
 +++ b/src/app/font.c
-@@ -1,47 +1,30 @@
- /*
-  * font.c - Flash font rendering for the RT-950 Pro
-  *
+@@ -1,53 +1,14 @@
+-/*
+- * font.c - Flash font rendering for the RT-950 Pro
+- *
 - * Reads 1bpp monospaced bitmap fonts from SPI flash and renders
 - * them to the LCD as RGB565 pixel data.  Supports multiple font
 - * sizes for different UI contexts.
-+ * Uses the LCD driver's embedded ASCII font for all UI contexts.
-+ * The experimental digital image must not depend on factory SPI font
-+ * regions: damaged, blank or revision-mismatched font data otherwise
-+ * turns every screen label into corrupted glyphs while the LCD itself
-+ * and the boot splash still work.
-  *
+- *
 - * Font data is 1bpp, MSB-first, tightly packed (no per-row byte
 - * padding).  Bit N of a glyph maps to pixel (N % width, N / width).
-+ * This keeps the display readable without touching the factory SPI
-+ * calibration, splash image or font regions.
-  */
- 
+- */
+-
++/* UI font metrics for the ASCII bitmap embedded in the RT-950 Pro firmware. */
  #include "app/font.h"
  #include "drivers/lcd.h"
 -#include "drivers/spi.h"
@@ -15336,7 +15460,7 @@ index 0000000..0000000 100644
 -
 -static uint8_t glyph_buf[GLYPH_BUF_SIZE];
  
- /*
+-/*
 - * Font metrics table.
 - *
 - * V0.27 verified glyph sizes (bytes_per_glyph):
@@ -15346,11 +15470,7 @@ index 0000000..0000000 100644
 - *
 - * Flash base addresses verified via literal pools and mov.w instructions.
 - * Pixel dimensions are estimated from byte counts (need visual verification).
-+ * The built-in LCD font is 8x8 and covers printable ASCII 0x20..0x7E.
-+ * Use identical metrics for every UI size so layout advances match the
-+ * actual renderer. Frequency digits remain legible; the screen trades
-+ * OEM large typography for reliable text on the experimental build.
-  */
+- */
  static const font_info_t font_table[FONT_COUNT] = {
 -    /* V0.27 @ 0x08025826: mov.w r0, 0x15c000; 39 B/glyph (13x24 1bpp) */
 -    [FONT_LARGE]   = { FLASH_ADDR_FONT_ASCII_L, 13, 24, 39,  0x20, 0x7E },
@@ -15360,18 +15480,39 @@ index 0000000..0000000 100644
 -    [FONT_SMALL]   = { FLASH_ADDR_FONT_ASCII_M + 0x900, 8, 12, 12, 0x20, 0x7E },
 -    /* V0.27 @ 0x080146CC: ldr literal 0x1D35C8; 192 B/glyph, digits only */
 -    [FONT_DISPLAY] = { 0x1D35C8, 32, 48, 192, 0x30, 0x39 },
-+    [FONT_LARGE]   = { 0, 8, 8, 8, 0x20, 0x7E },
-+    [FONT_MEDIUM]  = { 0, 8, 8, 8, 0x20, 0x7E },
-+    [FONT_SMALL]   = { 0, 8, 8, 8, 0x20, 0x7E },
-+    [FONT_DISPLAY] = { 0, 8, 8, 8, 0x20, 0x7E },
++    [FONT_LARGE]   = { 0, 16, 16, 8, 0x20, 0x7E },
++    [FONT_MEDIUM]  = { 0,  8,  8, 8, 0x20, 0x7E },
++    [FONT_SMALL]   = { 0,  8,  8, 8, 0x20, 0x7E },
++    [FONT_DISPLAY] = { 0, 24, 24, 8, 0x20, 0x7E },
  };
  
- /* ========================================================================
-@@ -70,47 +53,7 @@
+-/* ========================================================================
+- *  font_get_info - Return pointer to font metrics for the given font ID.
+- * ======================================================================== */
+-
+ const font_info_t *font_get_info(font_id_t font)
+ {
+     if (font >= FONT_COUNT)
+@@ -55,73 +16,13 @@ const font_info_t *font_get_info(font_id_t font)
+     return &font_table[font];
+ }
+ 
+-/* ========================================================================
+- *  font_draw_char - Render one glyph from SPI flash to the LCD.
+- *
+- *  1. Read the 1bpp glyph bitmap from flash into glyph_buf.
+- *  2. Set an LCD window covering the glyph bounding box.
+- *  3. Stream RGB565 pixels: set bits -> fg_color, clear bits -> bg_color.
+- *
+- *  Bit addressing is tightly packed (no per-row byte alignment):
+- *    bit_pos = row * char_width + col
+- *    byte    = bit_pos / 8,  mask = 0x80 >> (bit_pos % 8)
+- * ======================================================================== */
+-
  void font_draw_char(font_id_t font, uint16_t x, uint16_t y,
                      char ch, uint16_t fg_color, uint16_t bg_color)
  {
--    const font_info_t *info = font_get_info(font);
+     const font_info_t *info = font_get_info(font);
 -    uint8_t c = (uint8_t)ch;
 -
 -    if (c < info->first_char || c > info->last_char)
@@ -15414,7 +15555,176 @@ index 0000000..0000000 100644
 -            lcd_write_data((uint8_t)(px & 0xFF));
 -        }
 -    }
-+    char glyph[2] = { ch, '\0' };
-+    (void)font;
-+    lcd_draw_string(x, y, glyph, fg_color, bg_color);
++    lcd_draw_glyph(x, y, ch, info->char_width / 8, fg_color, bg_color);
  }
+ 
+-/* ========================================================================
+- *  font_draw_string - Render a null-terminated string at (x, y).
+- *
+- *  Characters advance by char_width pixels (no inter-character gap --
+- *  the flash fonts include built-in spacing).
+- * ======================================================================== */
+-
+ void font_draw_string(font_id_t font, uint16_t x, uint16_t y,
+                       const char *str, uint16_t fg_color, uint16_t bg_color)
+ {
+diff --git a/include/app/font.h b/include/app/font.h
+index 59d542b..b8bc603 100644
+--- a/include/app/font.h
++++ b/include/app/font.h
+@@ -1,27 +1,4 @@
+-/*
+- * font.h - Flash font rendering for the RT-950 Pro
+- *
+- * Reads 1bpp monospaced bitmap fonts stored in SPI flash and renders
+- * them to the LCD as RGB565 pixel data.  Multiple font sizes are
+- * available for different UI contexts (menus, status bar, frequency).
+- *
+- * Font format: 1bpp, MSB-first, tightly packed (no per-row byte padding).
+- * Glyph data is stored row-major: bit N maps to pixel (N % width, N / width).
+- *
+- * V0.27 font tables (verified via literal pools and glyph calculations):
+- *   ASCII Large  @ SPI 0x15C000, 39 B/glyph (rsb+add @ fw 0x08025832)
+- *   ASCII Medium @ SPI 0x1C3C40, 12 B/glyph (add.w  @ fw 0x0802591C)
+- *   ASCII Small  @ SPI +0x900 from Medium, 12 B/glyph
+- *   Display      @ SPI 0x1D35C8, 192 B/glyph (digits, @ fw 0x080146F4)
+- *   Display Alt  @ SPI 0x1D4090, 192 B/glyph (ldr @ fw 0x080147CC)
+- *   CJK Small    @ SPI 0x15CF00, 32 B/glyph  (pool @ fw 0x080258A0)
+- *   CJK Medium   @ SPI 0x199E80, 24 B/glyph  (pool @ fw 0x08025820)
+- *   CJK Tiny     @ SPI 0x1986C0, 16 B/glyph  (pool @ fw 0x08025974)
+- *
+- * CJK index formula (GB2312): (byte1 - 0xA1) * 94 + (byte2 - 0xA1)
+- * ASCII glyph addr: base + (char - 0x20) * bytes_per_glyph
+- *   Large example: r2*7 + r2*32 = r2*39 (rsb r0,r2,r2,lsl#3; add.w)
+- */
++/* Embedded ASCII font metrics and drawing functions for the RT-950 Pro. */
+ 
+ #ifndef APP_FONT_H
+ #define APP_FONT_H
+@@ -39,7 +16,7 @@ typedef enum {
+ 
+ /* Font metrics */
+ typedef struct {
+-    uint32_t flash_base;      /* SPI flash start address */
++    uint32_t flash_base;      /* Zero for an embedded font */
+     uint8_t  char_width;      /* Glyph width in pixels */
+     uint8_t  char_height;     /* Glyph height in pixels */
+     uint16_t bytes_per_glyph; /* Total bytes per character */
+diff --git a/include/drivers/lcd.h b/include/drivers/lcd.h
+index 7e8cf4f..16cbd1b 100644
+--- a/include/drivers/lcd.h
++++ b/include/drivers/lcd.h
+@@ -65,6 +65,10 @@ void lcd_backlight_off(void);
+  */
+ void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);
+ 
++/* Draw a scaled character from the embedded 8x8 bitmap. */
++void lcd_draw_glyph(uint16_t x, uint16_t y, char ch, uint8_t scale,
++                    uint16_t fg, uint16_t bg);
++
+ /*
+  * lcd_draw_string - Draw text using embedded 8x8 bitmap font.
+  * No SPI flash needed. fg/bg are RGB565 colors.
+diff --git a/tools/test_display.py b/tools/test_display.py
+new file mode 100644
+index 0000000..b72516c
+--- /dev/null
++++ b/tools/test_display.py
+@@ -0,0 +1,97 @@
++"""Check the actual RGB565 glyph bytes emitted by the ARM ELF on the LCD bus."""
++import struct
++import sys
++
++from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
++from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC
++
++from test_wide_voice_tx import Firmware
++
++# Independent expected 8x8 bitmaps, in scanline order, MSB on the left.
++ROWS = {
++    "0": "3c464a5262423c00", "1": "1838181818187e00",
++    "3": "3c42021c02423c00", "4": "0c1424447e040400",
++    "5": "7e407c0202423c00", "7": "7e02040810101000",
++    "8": "3c42423c42423c00", ".": "0000000000181800",
++    "F": "7e40407c40404000", "M": "42665a5a42424200",
++}
++
++
++def pixels(ch, scale, fg, bg):
++    output = bytearray()
++    for bits in bytes.fromhex(ROWS[ch]):
++        row = b"".join(struct.pack(">H", fg if bits & (0x80 >> x) else bg) * scale
++                       for x in range(8))
++        output.extend(row * scale)
++    return output
++
++
++def test(elf):
++    fw = Firmware(elf)
++    commands = []
++    data_mode = False
++
++    def observe(cpu, access, address, size, value, user_data):
++        nonlocal data_mode
++        if value == 8:  # PD3, LCD D/C asserted or cleared
++            data_mode = address == 0x40011410
++        elif value == 1 and address == 0x40011410:  # PD0, LCD WR rising
++            byte = (fw.reg(0x4001140C) >> 8) & 255
++            if data_mode:
++                commands[-1][1].append(byte)
++            else:
++                commands.append((byte, bytearray()))
++
++    fw.cpu.hook_add(UC_HOOK_MEM_WRITE, observe, begin=0x40011410, end=0x40011414)
++
++    def skip_fill(cpu, *args):
++        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
++
++    def reject_flash_read(*args):
++        raise AssertionError("UI text tried to read the factory SPI flash")
++
++    for name, callback in (("lcd_fill_rect", skip_fill), ("spi_flash_read", reject_flash_read)):
++        address = fw.symbols[name] & ~1
++        fw.cpu.hook_add(UC_HOOK_CODE, callback, begin=address, end=address)
++
++    def check_text(x, y, text, scale, fg, bg):
++        windows = {}
++        assert len(commands) % 3 == 0
++        for i in range(0, len(commands), 3):
++            columns, rows, gram = commands[i:i + 3]
++            assert (columns[0], rows[0], gram[0]) == (0x2A, 0x2B, 0x2C)
++            left, right = struct.unpack(">HH", columns[1])
++            top, bottom = struct.unpack(">HH", rows[1])
++            assert right < 240 and bottom < 320
++            assert len(gram[1]) == 2 * (right - left + 1) * (bottom - top + 1)
++            windows[left, top, right, bottom] = gram[1]
++        side = 8 * scale
++        for ch in text:
++            assert windows[x, y, x + side - 1, y + side - 1] == pixels(ch, scale, fg, bg), ch
++            x += side
++        commands.clear()
++
++    for vfo, hz, draw, label, y, scale, color in (
++        (0, 145500000, "display_draw_vfo_a", "145.500", 42, 3, 0xFFFF),
++        (1, 438075000, "display_draw_vfo_b", "438.075", 180, 2, 0x4208),
++    ):
++        fw.write(fw.call("vfo_get_state", vfo), hz)
++        fw.call(draw)
++        check_text((240 - 8 * scale * len(label)) // 2, y, label, scale, color, 0)
++
++    address = 0x20017D00
++    fw.cpu.mem_write(address, b"FM\0")
++    for font in (1, 2):  # FONT_MEDIUM, FONT_SMALL
++        fw.call("font_draw_string", font, 4, 6, address, 0xF81F, 0x07E0)
++        check_text(4, 6, "FM", 1, 0xF81F, 0x07E0)
++    # Only the first glyph fits at the bottom right.
++    fw.call("font_draw_string", 2, 232, 312, address, 1, 0)
++    assert len(commands) == 3
++    check_text(232, 312, "F", 1, 1, 0)
++    fw.call("font_draw_string", 2, 232, 313, address, 1, 0)
++    assert not commands
++    print("Both VFO readouts, decimal points, UI text and screen edges passed on the ARM LCD bus")
++
++
++if __name__ == "__main__":
++    test(sys.argv[1])

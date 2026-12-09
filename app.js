@@ -6,7 +6,7 @@ const ACK_SEQUENCE = 0x06;
 const START = 0xaa;
 const END = 0x55;
 const EXPERIMENTAL_URL = 'firmware/rt950-pro-digital-experimental.btf';
-const EXPERIMENTAL_SHA256 = 'cb833d875e9cdcd4a3c5746e1739f8eb549f7a65db1c475298f515dad82a11a9';
+const EXPERIMENTAL_SHA256 = 'afe03f42fafa87f1e9478edbd50d2e25045747375c4d495f06c50bd22a8ae010';
 
 const command = { identify: 0x0a, imageHeader: 0x02, blockCount: 0x04, block: 0x03, finish: 0x45 };
 const elements = Object.fromEntries(['firmware-file', 'experimental-button', 'file-details', 'connect-button', 'disconnect-button', 'connection-status', 'flash-button', 'progress', 'progress-label', 'activity-log', 'clear-log-button'].map((id) => [id, document.getElementById(id)]));
