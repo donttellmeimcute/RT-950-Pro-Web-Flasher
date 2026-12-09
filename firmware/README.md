@@ -93,3 +93,17 @@ make btf BUILD_DIR=build/digital-firmware DV_APP=1 DV_SPEAKER=1 DV_DMR_TX=1 DV_M
 
 Use the build's default BTF key. Pad the resulting BTF to a multiple of
 1024 bytes with byte `0xff` before comparing the hash above.
+
+## Display compatibility fix — source update pending rebuild
+
+The digital source patch now includes an embedded 8x8 ASCII-font fallback for
+all UI text. This bypasses the factory SPI font tables, which are the suspected
+source of the corrupted labels seen in the submitted RT-950 Pro video. The
+LCD controller and splash path remain unchanged. This is a conservative
+readability workaround; it trades the OEM large frequency typography for a
+uniform 8x8 font.
+
+**Important:** the downloadable BTF above has not yet been rebuilt with this
+source change. Do not treat the existing BTF hash as containing the display
+fix. A matching ARM firmware build and a physical-radio screen check are still
+required before publishing a replacement image.
