@@ -15304,7 +15304,7 @@ diff --git a/src/app/font.c b/src/app/font.c
 index 0000000..0000000 100644
 --- a/src/app/font.c
 +++ b/src/app/font.c
-@@ -1,20 +1,17 @@
+@@ -1,47 +1,30 @@
  /*
   * font.c - Flash font rendering for the RT-950 Pro
   *
@@ -15367,7 +15367,7 @@ index 0000000..0000000 100644
  };
  
  /* ========================================================================
-@@ -48,48 +45,14 @@
+@@ -70,47 +53,7 @@
  void font_draw_char(font_id_t font, uint16_t x, uint16_t y,
                      char ch, uint16_t fg_color, uint16_t bg_color)
  {
