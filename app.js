@@ -6,7 +6,7 @@ const ACK_SEQUENCE = 0x06;
 const START = 0xaa;
 const END = 0x55;
 const EXPERIMENTAL_URL = 'firmware/rt950-pro-digital-experimental.btf';
-const EXPERIMENTAL_SHA256 = '9397a2aefd54c8010fc18b1200db545c973b9ab5d35718b0940418bbdd347751';
+const EXPERIMENTAL_SHA256 = '4f373987f36b7dfc31741e05d16f01587bd065c6d77b1cadb4c682c9f241774d';
 
 const command = { identify: 0x0a, imageHeader: 0x02, blockCount: 0x04, block: 0x03, finish: 0x45 };
 const elements = Object.fromEntries(['firmware-file', 'experimental-button', 'file-details', 'connect-button', 'disconnect-button', 'connection-status', 'flash-button', 'progress', 'progress-label', 'activity-log', 'clear-log-button'].map((id) => [id, document.getElementById(id)]));
@@ -168,7 +168,7 @@ elements['experimental-button'].addEventListener('click', () => {
   if (busy || loading) return;
   elements['firmware-file'].value = '';
   return selectFirmware('RT-950 Pro Digital Firmware (Experimental)', async () => {
-    const response = await fetch(EXPERIMENTAL_URL);
+    const response = await fetch(EXPERIMENTAL_URL, { cache: 'no-cache' });
     if (!response.ok) throw new Error(`Experimental image download returned HTTP ${response.status}.`);
     const data = await response.arrayBuffer();
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));

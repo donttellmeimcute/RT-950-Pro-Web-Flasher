@@ -71,7 +71,7 @@ Physical flashing and RF operation on this hardware remain unverified.
 SHA-256 for `rt950-pro-digital-experimental.btf`
 
 ```text
-9397a2aefd54c8010fc18b1200db545c973b9ab5d35718b0940418bbdd347751
+4f373987f36b7dfc31741e05d16f01587bd065c6d77b1cadb4c682c9f241774d
 ```
 
 ## Corresponding source
@@ -86,6 +86,7 @@ The supplied image was built with xPack Arm GNU Toolchain 14.2.1-1.1.
 ```sh
 make digital-firmware
 make test-rt950-cps test-dmr-waveform
+python tools/test_receiver.py build/digital-firmware/rt950-custom.elf
 python tools/test_controls.py build/digital-firmware/rt950-custom.elf
 python tools/test_display.py build/digital-firmware/rt950-custom.elf
 python tools/test_digital_voice.py build/digital-firmware/rt950-custom.elf
@@ -126,3 +127,20 @@ The ARM front-panel tests exercise GPIO scanning through menu and tuning
 actions, monitor LCD updates, and check both power outputs during switch bounce
 and restart. Physical key response, visible flicker and power-off on this
 revision still need confirmation on a radio.
+
+## Receive audio, signal and battery
+
+The active analog VFO selects the receiver for its band and tunes the PLL in
+10 Hz steps. A received carrier lights the green LED and enables the signal
+meter. The speaker opens when the receive squelch and any configured receive
+tone match. A keypad beep temporarily uses the speaker and then returns it to
+the receiver. On digital voice channels the indicators follow decoded frames
+and clear after a call ends or frames stop arriving.
+
+The voltage, bars and low-battery warning use the same sample from the
+battery divider in analog and digital modes. A failed conversion displays
+`--.-`. A valid low reading still triggers the low-battery indication.
+
+The receiver regression test runs the compiled ARM firmware against simulated
+carrier, tone, RSSI and battery inputs. Actual speaker output and the voltage
+reading on a physical RT-950 Pro still need confirmation.
