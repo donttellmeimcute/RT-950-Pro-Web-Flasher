@@ -40,8 +40,8 @@ simplex; DMR supports separate RX/TX frequencies in the same band.
    transmit permission and use calibrated Low power for digital channels.
 5. Set the initial channel for VFO A/B/C if desired, write the codeplug and
    wait for readback verification. On the radio, **VFO & CH → Memory mode**
-   switches between VFO and channels; the encoder and `#` / `*` select
-   channels. The **Zone** menu selects a channel group.
+   switches between VFO and channels. The front **V/M** key also switches
+   modes when a channel is programmed. Use the arrows or encoder to tune. The **Zone** menu selects a channel group.
 
 The native codeplug holds 990 channels, 990 contacts, three VFOs and ten
 zones with up to 80 channel entries each. Configuration is stored in two
@@ -71,7 +71,7 @@ Physical flashing and RF operation on this hardware remain unverified.
 SHA-256 for `rt950-pro-digital-experimental.btf`
 
 ```text
-afe03f42fafa87f1e9478edbd50d2e25045747375c4d495f06c50bd22a8ae010
+9397a2aefd54c8010fc18b1200db545c973b9ab5d35718b0940418bbdd347751
 ```
 
 ## Corresponding source
@@ -86,6 +86,7 @@ The supplied image was built with xPack Arm GNU Toolchain 14.2.1-1.1.
 ```sh
 make digital-firmware
 make test-rt950-cps test-dmr-waveform
+python tools/test_controls.py build/digital-firmware/rt950-custom.elf
 python tools/test_display.py build/digital-firmware/rt950-custom.elf
 python tools/test_digital_voice.py build/digital-firmware/rt950-custom.elf
 python tools/test_wide_voice_tx.py build/digital-firmware/rt950-custom.elf
@@ -105,4 +106,23 @@ factory reset or a NAND restore.
 
 The display regression test checks the RGB565 pixel stream produced by the
 compiled ARM firmware for both VFO readouts, small labels and glyphs at the
-screen edge. Confirmation on a physical RT-950 Pro is still pending.
+screen edge.
+
+## Front panel and power switch
+
+The scanner now reads the 20 front keys in their board wiring order, including
+the four arrows, plus the two programmable side inputs. **OK** opens the menu,
+**Back** goes up one level, **A/B/C** selects the active VFO and **V/M** switches
+between VFO and programmed channels. Consecutive key changes are debounced
+individually. Enter six digits to tune, or confirm after the MHz digits with
+**OK** to fill the remaining places with zeros.
+
+The display updates each frequency pane when its contents change, updates
+individual signal-meter segments and avoids clearing an idle menu. Production
+startup skips the backlight blink test. Turning the power knob to the off
+detent releases the PA11 and PB9 outputs after switch debounce.
+
+The ARM front-panel tests exercise GPIO scanning through menu and tuning
+actions, monitor LCD updates, and check both power outputs during switch bounce
+and restart. Physical key response, visible flicker and power-off on this
+revision still need confirmation on a radio.

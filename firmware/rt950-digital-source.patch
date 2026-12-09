@@ -2075,7 +2075,7 @@ index 7c786a9..a526932 100644
 +#endif /* DV_APP */
 diff --git a/src/app/digital_radio.c b/src/app/digital_radio.c
 new file mode 100644
-index 0000000..e2287c1
+index 0000000..fd6656f
 --- /dev/null
 +++ b/src/app/digital_radio.c
 @@ -0,0 +1,1156 @@
@@ -2888,7 +2888,7 @@ index 0000000..e2287c1
 +        speaker_enabled = !speaker_enabled;
 +        if (!speaker_enabled)
 +            voice_flush();
-+    } else if (key == KEY_A_VFO || key == KEY_B_SCAN || key == KEY_C_MENU) {
++    } else if (key == KEY_A_VFO || key == KEY_VM || key == KEY_C_MENU) {
 +        key_mode = key == KEY_A_VFO ? DV_M17 : DV_DMR;
 +        key_invert = key == KEY_C_MENU;
 +        display_draw_text(12, 86, "# Apply selection      ", COLOR_WHITE, COLOR_BLACK);
@@ -4028,7 +4028,7 @@ index 0000000..4442fb7
 +    return true;
 +}
 diff --git a/src/app/display.c b/src/app/display.c
-index 1f1de9b..3a2400d 100644
+index 1f1de9b..13bd670 100644
 --- a/src/app/display.c
 +++ b/src/app/display.c
 @@ -18,6 +18,11 @@
@@ -4043,28 +4043,157 @@ index 1f1de9b..3a2400d 100644
  #include "app/font.h"
  #include "app/vfo.h"
  #include "app/radio.h"
-@@ -351,6 +356,20 @@ void display_set_mode(display_mode_t mode)
+@@ -25,6 +30,7 @@
+ #include "app/settings.h"
+ #include "app/menu.h"
+ #include "app/freq_entry.h"
++#include "app/text_input.h"
+ #include "app/aprs.h"
+ #include "app/bluetooth.h"
+ #include "app/gps.h"
+@@ -32,6 +38,10 @@
+ #include "drivers/lcd.h"
+ #include "drivers/bk4829.h"
+ #include <stdarg.h>
++#include <stdbool.h>
++#include <string.h>
++
++extern uint32_t get_tick(void);
+ 
+ /* ========================================================================
+  *  5x7 bitmap font - ASCII 0x20 to 0x7E (95 characters)
+@@ -341,51 +351,95 @@ void display_set_mode(display_mode_t mode)
+         cur_display_mode = mode;
+ }
+ 
+-/* ========================================================================
+- *  display_update - Main display refresh, called at ~30 fps.
+- *
+- *  OEM equivalent: display_render_engine @ 0x08019344 (TBB dispatch,
+- *  27,380B). Both use direct pixel push (no RAM framebuffer).
+- *  OEM called from display_periodic_refresh @ 0x08003B3C.
+- * ======================================================================== */
++/* The LCD retains its pixels between writes. Only clear a region on
++ * entering a view or when the contents of that region actually change. */
++enum { VIEW_ZONE = DISPLAY_MODE_COUNT, VIEW_TX, VIEW_INVALID };
++static uint8_t painted_view = VIEW_INVALID;
++static bool input_changed;
++
++void display_note_input(void)
++{
++    input_changed = true;
++}
++
++static void refresh_status(bool force);
++static void refresh_smeter(bool force);
++static void refresh_info(bool force);
  
  void display_update(void)
  {
+-    /* Menu overlay takes priority regardless of display mode */
+-    if (menu_get_state() != MENU_STATE_CLOSED) {
+-        menu_draw();
++    uint8_t view = cur_display_mode;
 +#ifdef DV_APP
-+    static bool tx_drawn;
-+    if (digital_radio_tx_active()) {
-+        if (!tx_drawn)
-+            display_draw_status_bar();
-+        tx_drawn = true;
-+        return;
-+    }
-+    tx_drawn = false;
-+    if (zone_browser_is_active()) {
-+        zone_browser_draw();
-+        return;
-+    }
++    if (digital_radio_tx_active())
++        view = VIEW_TX;
++    else if (zone_browser_is_active())
++        view = VIEW_ZONE;
++    else
 +#endif
-     /* Menu overlay takes priority regardless of display mode */
-     if (menu_get_state() != MENU_STATE_CLOSED) {
-         menu_draw();
-@@ -395,34 +414,11 @@ void display_update(void)
++    if (menu_get_state() != MENU_STATE_CLOSED)
++        view = DISPLAY_MODE_MENU;
++    else if (freq_entry_is_active())
++        view = DISPLAY_MODE_FREQ_ENTRY;
++
++    bool entered = view != painted_view;
++    bool changed = input_changed;
++    input_changed = false;
++    painted_view = view;
++#ifdef DV_APP
++    static uint32_t generation;
++    uint32_t current_generation = rt950_config_generation();
++    bool codeplug_changed = generation != current_generation;
++    generation = current_generation;
++#else
++    bool codeplug_changed = false;
++#endif
++    if (view == DISPLAY_MODE_MENU || view == VIEW_ZONE) {
++        if (entered)
++            display_clear(COLOR_BLACK);
++        bool edit_changed = text_input_poll();
++        if (entered || changed || codeplug_changed || edit_changed) {
++#ifdef DV_APP
++            if (view == VIEW_ZONE)
++                zone_browser_draw();
++            else
++#endif
++                menu_draw();
++        }
+         return;
+     }
+-
+-    /* Frequency entry overlay */
+-    if (freq_entry_is_active()) {
+-        display_draw_status_bar();
+-        display_draw_vfo_a();   /* vfo_a handles freq entry rendering */
++    if (view == VIEW_TX) {
++        if (entered)
++            refresh_status(true);
++        return;
++    }
++    refresh_status(entered);
++    if (view == DISPLAY_MODE_FREQ_ENTRY) {
++        static char last_entry[16];
++        const char *entry = freq_entry_get_display();
++        if (entered || strcmp(last_entry, entry) != 0) {
++            display_draw_vfo_a();
++            strcpy(last_entry, entry); /* freq_entry's buffer is 16 bytes */
++        }
+         return;
+     }
+ 
+-    switch (cur_display_mode) {
+-    case DISPLAY_MODE_MAIN:
+-    default:
+-        display_draw_main_screen();
+-        break;
+-    case DISPLAY_MODE_FM_RADIO:
+-    case DISPLAY_MODE_AM_RADIO:
+-        /* TODO: dedicated FM/AM radio screen (Phase 22) */
+-        display_draw_main_screen();
+-        break;
+-    case DISPLAY_MODE_CHANNEL:
+-        /* TODO: channel/zone browser screen (Phase 22) */
+-        display_draw_main_screen();
+-        break;
+-    case DISPLAY_MODE_MENU:
+-        menu_draw();
+-        break;
+-    case DISPLAY_MODE_FREQ_ENTRY:
+-        display_draw_status_bar();
++    static radio_vfo_t last_active;
++    static vfo_state_t last_a, last_b;
++    radio_vfo_t active = vfo_get_active();
++    const vfo_state_t *a = vfo_get_state(active);
++    const vfo_state_t *b = vfo_get_state(active == RADIO_VFO_A ? RADIO_VFO_B : RADIO_VFO_A);
++    bool switched = active != last_active;
++    if (entered || switched || codeplug_changed || memcmp(a, &last_a, sizeof(*a))) {
+         display_draw_vfo_a();
+-        break;
++        last_a = *a;
+     }
++    if (entered || switched || codeplug_changed || memcmp(b, &last_b, sizeof(*b))) {
++        display_draw_vfo_b();
++        last_b = *b;
++    }
++    last_active = active;
++    refresh_smeter(entered);
++    refresh_info(entered);
+ }
+ 
+ /* ========================================================================
+@@ -395,34 +449,11 @@ void display_update(void)
  /* CTCSS tone table (tenths of Hz) from bk4829.c */
  extern const uint16_t ctcss_tone_table[];
  
@@ -4104,9 +4233,32 @@ index 1f1de9b..3a2400d 100644
  
  /*
   * format_freq_text - Format freq_hz as "XXX.XXX" for regular text fonts.
-@@ -505,7 +501,14 @@ void display_draw_status_bar(void)
-             blink++;
-             tx_color = (blink & 0x04) ? COLOR_RED : COLOR_YELLOW;
+@@ -491,21 +522,31 @@ static void format_tone_info(const vfo_state_t *vfo, char *buf, uint8_t size)
+  *  All OEM icons are procedurally drawn (text + rectangles, no bitmaps).
+  * ======================================================================== */
+ 
+-void display_draw_status_bar(void)
++static void refresh_status(bool force)
+ {
+-    /* Clear status bar area */
+-    lcd_fill_rect(0, LAYOUT_STATUS_Y, LCD_WIDTH, LAYOUT_STATUS_H, COLOR_BLACK);
++    static uint32_t sampled_at;
++    uint32_t now = get_tick();
++    if (!force && now - sampled_at < 125u)
++        return;
++    sampled_at = now;
++    if (force)
++        lcd_fill_rect(0, LAYOUT_STATUS_Y, LCD_WIDTH, LAYOUT_STATUS_H, COLOR_BLACK);
+ 
+     /* Left: TX/RX indicator */
+     if (radio_is_transmitting()) {
+         /* Blink TX text when TOT warning active (last 10s before cutoff) */
+-        static uint8_t blink;
+         uint16_t tx_color = COLOR_RED;
+         if (radio_tot_warning_active()) {
+-            blink++;
+-            tx_color = (blink & 0x04) ? COLOR_RED : COLOR_YELLOW;
++            tx_color = ((now / 250u) & 1u) ? COLOR_RED : COLOR_YELLOW;
          }
 +#ifdef DV_APP
 +        font_draw_string(FONT_SMALL, 2, 4, digital_radio_tx_active() ? digital_radio_status() : "TX",
@@ -4119,7 +4271,40 @@ index 1f1de9b..3a2400d 100644
      } else {
          font_draw_string(FONT_SMALL, 2, 4, "RX", COLOR_GREEN, COLOR_BLACK);
      }
-@@ -549,7 +552,7 @@ void display_draw_status_bar(void)
+@@ -522,6 +563,8 @@ void display_draw_status_bar(void)
+         } else if (s->aprs_enable) {
+             /* GPS enabled but no fix - show dim */
+             font_draw_string(FONT_SMALL, ix, 4, "GP", COLOR_DARK_GRAY, COLOR_BLACK);
++        } else {
++            font_draw_string(FONT_SMALL, ix, 4, "  ", COLOR_BLACK, COLOR_BLACK);
+         }
+         ix += 18;
+ 
+@@ -530,11 +573,15 @@ void display_draw_status_bar(void)
+             font_draw_string(FONT_SMALL, ix, 4, "VX", COLOR_YELLOW, COLOR_BLACK);
+         else if (s->vox_switch)
+             font_draw_string(FONT_SMALL, ix, 4, "VX", COLOR_DARK_GRAY, COLOR_BLACK);
++        else
++            font_draw_string(FONT_SMALL, ix, 4, "  ", COLOR_BLACK, COLOR_BLACK);
+         ix += 18;
+ 
+         /* Key lock indicator */
+         if (s->keypad_lock)
+             font_draw_string(FONT_SMALL, ix, 4, "LK", COLOR_ORANGE, COLOR_BLACK);
++        else
++            font_draw_string(FONT_SMALL, ix, 4, "  ", COLOR_BLACK, COLOR_BLACK);
+         ix += 18;
+ 
+         /* Encryption/scrambler indicator */
+@@ -543,13 +590,15 @@ void display_draw_status_bar(void)
+             const vfo_state_t *vs = vfo_get_state(act);
+             if (vs->scrambler)
+                 font_draw_string(FONT_SMALL, ix, 4, "EN", COLOR_CYAN, COLOR_BLACK);
++            else
++                font_draw_string(FONT_SMALL, ix, 4, "  ", COLOR_BLACK, COLOR_BLACK);
+         }
+     }
+ 
      /* Center: active VFO label + dual-watch indicator */
      {
          radio_vfo_t active = vfo_get_active();
@@ -4128,7 +4313,39 @@ index 1f1de9b..3a2400d 100644
  
          /* Highlight VFO label in cyan if DW has switched RX focus */
          uint16_t vfo_col = COLOR_YELLOW;
-@@ -645,20 +648,24 @@ void display_draw_vfo_a(void)
+@@ -561,6 +610,8 @@ void display_draw_status_bar(void)
+         /* Show "DW" icon when dual-watch is enabled */
+         if (settings_get()->dual_watch)
+             font_draw_string(FONT_SMALL, 90, 4, "DW", COLOR_CYAN, COLOR_BLACK);
++        else
++            font_draw_string(FONT_SMALL, 90, 4, "  ", COLOR_BLACK, COLOR_BLACK);
+     }
+ 
+     /* Right: battery icon - 4 bars based on level
+@@ -576,12 +627,10 @@ void display_draw_status_bar(void)
+         else if (level >= BATT_LOW)      bars = 1;
+ 
+         /* Low-battery flash: toggle outline red/white at ~2 Hz (display @ 30fps) */
+-        static uint8_t batt_blink;
+         uint8_t is_alert = power_is_low_batt_alert();
+         uint16_t outline_color = COLOR_WHITE;
+         if (is_alert) {
+-            batt_blink++;
+-            outline_color = (batt_blink & 0x08) ? COLOR_RED : COLOR_WHITE;
++            outline_color = ((now / 250u) & 1u) ? COLOR_RED : COLOR_WHITE;
+         }
+ 
+         /* Battery outline: 28x12 at right edge */
+@@ -618,6 +667,8 @@ void display_draw_status_bar(void)
+     /* Bluetooth indicator - show "BT" when connected */
+     if (bt_is_connected())
+         font_draw_string(FONT_SMALL, 130, 4, "BT", COLOR_BLUE, COLOR_BLACK);
++    else
++        font_draw_string(FONT_SMALL, 130, 4, "  ", COLOR_BLACK, COLOR_BLACK);
+ 
+     /* Separator line */
+     lcd_fill_rect(0, LAYOUT_STATUS_H - 1, LCD_WIDTH, 1, COLOR_DARK_GRAY);
+@@ -645,20 +696,24 @@ void display_draw_vfo_a(void)
  
      radio_vfo_t active = vfo_get_active();
      const vfo_state_t *vfo = vfo_get_state(active);
@@ -4155,7 +4372,7 @@ index 1f1de9b..3a2400d 100644
              label[0] = 'C'; label[1] = 'H'; label[2] = ' ';
              if (ch >= 100)
                  label[3] = (char)('0' + (ch / 100));
-@@ -669,13 +676,22 @@ void display_draw_vfo_a(void)
+@@ -669,13 +724,22 @@ void display_draw_vfo_a(void)
              label[6] = '\0';
              font_draw_string(FONT_SMALL, 4, LAYOUT_VFO_A_Y + 4,
                               label, COLOR_ORANGE, COLOR_BLACK);
@@ -4179,7 +4396,7 @@ index 1f1de9b..3a2400d 100644
  
          uint16_t w = font_string_width(FONT_DISPLAY, freq_str);
          uint16_t x = (LCD_WIDTH > w) ? (LCD_WIDTH - w) / 2 : 0;
-@@ -689,7 +705,7 @@ void display_draw_vfo_a(void)
+@@ -689,7 +753,7 @@ void display_draw_vfo_a(void)
          uint16_t x = 4;
  
          /* Modulation mode */
@@ -4188,7 +4405,7 @@ index 1f1de9b..3a2400d 100644
              mod_names[vfo->modulation] : "??";
          font_draw_string(FONT_MEDIUM, x, y, mod, COLOR_YELLOW, COLOR_BLACK);
          x += font_string_width(FONT_MEDIUM, mod) + 8;
-@@ -758,7 +774,7 @@ void display_draw_vfo_b(void)
+@@ -758,7 +822,7 @@ void display_draw_vfo_b(void)
          uint16_t y = LAYOUT_VFO_B_Y + LAYOUT_VFO_B_H - 20;
          uint16_t x = 4;
  
@@ -4197,7 +4414,27 @@ index 1f1de9b..3a2400d 100644
              mod_names[vfo->modulation] : "??";
          font_draw_string(FONT_SMALL, x, y, mod, COLOR_DARK_GRAY, COLOR_BLACK);
          x += font_string_width(FONT_SMALL, mod) + 6;
-@@ -816,7 +832,12 @@ void display_draw_smeter(void)
+@@ -803,20 +867,25 @@ void display_draw_vfo_b(void)
+ #define SMETER_BAR_H        16
+ #define SMETER_SEG_GAP      2
+ 
+-void display_draw_smeter(void)
++static void refresh_smeter(bool force)
+ {
+-    lcd_fill_rect(0, LAYOUT_SMETER_Y, LCD_WIDTH, LAYOUT_SMETER_H, COLOR_BLACK);
++    static uint8_t previous;
++    if (force) {
++        lcd_fill_rect(0, LAYOUT_SMETER_Y, LCD_WIDTH, LAYOUT_SMETER_H, COLOR_BLACK);
+ 
+-    /* Separator line */
+-    lcd_fill_rect(0, LAYOUT_SMETER_Y, LCD_WIDTH, 1, COLOR_DARK_GRAY);
+-
+-    /* "S" label */
+-    font_draw_string(FONT_SMALL, 4, LAYOUT_SMETER_Y + 9, "S", COLOR_WHITE, COLOR_BLACK);
++        lcd_fill_rect(0, LAYOUT_SMETER_Y, LCD_WIDTH, 1, COLOR_DARK_GRAY);
++        font_draw_string(FONT_SMALL, 4, LAYOUT_SMETER_Y + 9, "S", COLOR_WHITE, COLOR_BLACK);
++    }
+ 
      /* Read RSSI from active VFO's chip */
      radio_vfo_t active = vfo_get_active();
      const vfo_state_t *vfo = vfo_get_state(active);
@@ -4211,19 +4448,126 @@ index 1f1de9b..3a2400d 100644
  
      /*
       * EMA smoothing - fast attack, slow decay (~500 ms effective window
-@@ -885,6 +906,12 @@ void display_draw_info_bar(void)
+@@ -858,6 +927,8 @@ void display_draw_smeter(void)
+     uint16_t bar_y = LAYOUT_SMETER_Y + 7;
  
-     /* Separator line */
-     lcd_fill_rect(0, LAYOUT_INFO_Y, LCD_WIDTH, 1, COLOR_DARK_GRAY);
+     for (uint8_t i = 0; i < SMETER_SEGMENTS; i++) {
++        if (!force && (i < previous) == (i < filled))
++            continue;
+         uint16_t sx = SMETER_BAR_X + i * (seg_w + SMETER_SEG_GAP);
+         uint16_t color;
+ 
+@@ -873,66 +944,63 @@ void display_draw_smeter(void)
+ 
+         lcd_fill_rect(sx, bar_y, seg_w, SMETER_BAR_H, color);
+     }
++    previous = filled;
+ }
+ 
+ /* ========================================================================
+  *  display_draw_info_bar - Channel name or status text (y=270..319)
+  * ======================================================================== */
+ 
+-void display_draw_info_bar(void)
++static void refresh_info(bool force)
+ {
+-    lcd_fill_rect(0, LAYOUT_INFO_Y, LCD_WIDTH, LAYOUT_INFO_H, COLOR_BLACK);
+-
+-    /* Separator line */
+-    lcd_fill_rect(0, LAYOUT_INFO_Y, LCD_WIDTH, 1, COLOR_DARK_GRAY);
+-
+-    /* DTMF decode display - show incoming digits when present */
++    static char previous[LCD_WIDTH / 8 + 1];
++    static uint8_t previous_kind;
++    const char *text;
++    uint8_t kind;
++    char frequency[20];
+     const char *dtmf = radio_dtmf_decode_buf();
+-    if (dtmf[0] != '\0') {
+-        font_draw_string(FONT_MEDIUM, 4, LAYOUT_INFO_Y + 6,
+-                         "DTMF:", COLOR_YELLOW, COLOR_BLACK);
+-        font_draw_string(FONT_MEDIUM, 50, LAYOUT_INFO_Y + 6,
+-                         dtmf, COLOR_WHITE, COLOR_BLACK);
+-        return;
++    const aprs_packet_t *packet = aprs_rx_last_packet();
 +#ifdef DV_APP
 +    if (digital_radio_selected()) {
-+        font_draw_string(FONT_MEDIUM, 4, LAYOUT_INFO_Y + 6, digital_radio_status(), COLOR_CYAN, COLOR_BLACK);
-+        return;
-+    }
++        kind = 1;
++        text = digital_radio_status();
++    } else
 +#endif
++    if (dtmf[0]) {
++        kind = 2;
++        text = dtmf;
++    } else if (packet) {
++        kind = 3;
++        text = packet->src_call;
++    } else {
++        kind = 0;
++        format_freq_text(vfo_get_state(vfo_get_active())->freq_hz, frequency, sizeof(frequency));
++        strcat(frequency, " MHz");
++        text = frequency;
+     }
+-
+-    /* APRS RX packet display - show last decoded station */
+-    const aprs_packet_t *aprs_pkt = aprs_rx_last_packet();
+-    if (aprs_pkt) {
+-        font_draw_string(FONT_MEDIUM, 4, LAYOUT_INFO_Y + 6,
+-                         "APRS:", COLOR_GREEN, COLOR_BLACK);
+-        font_draw_string(FONT_MEDIUM, 50, LAYOUT_INFO_Y + 6,
+-                         aprs_pkt->src_call, COLOR_WHITE, COLOR_BLACK);
++    if (!force && kind == previous_kind && !strncmp(previous, text, sizeof(previous) - 1))
+         return;
++    strncpy(previous, text, sizeof(previous) - 1);
++    previous_kind = kind;
++    lcd_fill_rect(0, LAYOUT_INFO_Y, LCD_WIDTH, LAYOUT_INFO_H, COLOR_BLACK);
++    lcd_fill_rect(0, LAYOUT_INFO_Y, LCD_WIDTH, 1, COLOR_DARK_GRAY);
++    if (kind == 0) {
++        uint16_t w = font_string_width(FONT_MEDIUM, text);
++        font_draw_string(FONT_MEDIUM, (LCD_WIDTH - w) / 2, LAYOUT_INFO_Y + 24,
++                         text, COLOR_WHITE, COLOR_BLACK);
++    } else if (kind == 1) {
++        font_draw_string(FONT_MEDIUM, 4, LAYOUT_INFO_Y + 6, text, COLOR_CYAN, COLOR_BLACK);
++    } else {
++        font_draw_string(FONT_MEDIUM, 4, LAYOUT_INFO_Y + 6, kind == 2 ? "DTMF:" : "APRS:",
++                         kind == 2 ? COLOR_YELLOW : COLOR_GREEN, COLOR_BLACK);
++        font_draw_string(FONT_MEDIUM, 50, LAYOUT_INFO_Y + 6, text, COLOR_WHITE, COLOR_BLACK);
+     }
+-
+-    /* Display active VFO frequency as status text */
+-    radio_vfo_t active = vfo_get_active();
+-    const vfo_state_t *vfo = vfo_get_state(active);
+-
+-    char freq_str[12];
+-    format_freq_text(vfo->freq_hz, freq_str, sizeof(freq_str));
+-
+-    /* Build "XXX.XXX MHz" string */
+-    char label[20];
+-    {
+-        uint8_t i = 0;
+-        const char *p = freq_str;
+-        while (*p && i < sizeof(label) - 5)
+-            label[i++] = *p++;
+-        label[i++] = ' ';
+-        label[i++] = 'M';
+-        label[i++] = 'H';
+-        label[i++] = 'z';
+-        label[i]   = '\0';
+-    }
+-
+-    uint16_t w = font_string_width(FONT_MEDIUM, label);
+-    uint16_t x = (LCD_WIDTH > w) ? (LCD_WIDTH - w) / 2 : 0;
+-    font_draw_string(FONT_MEDIUM, x, LAYOUT_INFO_Y + 24, label,
+-                     COLOR_WHITE, COLOR_BLACK);
+ }
  
-     /* DTMF decode display - show incoming digits when present */
-     const char *dtmf = radio_dtmf_decode_buf();
++void display_draw_status_bar(void) { refresh_status(true); }
++void display_draw_smeter(void) { refresh_smeter(true); }
++void display_draw_info_bar(void) { refresh_info(true); }
++
+ /* ========================================================================
+  *  display_draw_main_screen - Compose all main screen sections.
+  * ======================================================================== */
 diff --git a/src/app/dmr_tx.c b/src/app/dmr_tx.c
 new file mode 100644
 index 0000000..5253184
@@ -4523,7 +4867,7 @@ index 0000000..b0f9cd3
 +    return true;
 +}
 diff --git a/src/app/menu.c b/src/app/menu.c
-index f40c6e9..6fc68da 100644
+index f40c6e9..65197b1 100644
 --- a/src/app/menu.c
 +++ b/src/app/menu.c
 @@ -30,6 +30,11 @@
@@ -4546,6 +4890,15 @@ index f40c6e9..6fc68da 100644
  #include "drivers/lcd.h"
  
  #include <stddef.h>
+@@ -49,7 +53,7 @@
+ #define COLOR_DKGRAY  COLOR_DARK_GRAY
+ 
+ #define MENU_X_PAD      8
+-#define MENU_AREA_H   280
++#define MENU_AREA_H   LCD_HEIGHT
+ 
+ /* Item descriptor */
+ 
 @@ -117,6 +121,25 @@ static void set_modulation(uint8_t v) {
      vfo_set_modulation(vfo_get_active(), v);
      vfo_apply(vfo_get_active());
@@ -4642,7 +4995,7 @@ index f40c6e9..6fc68da 100644
      case MENU_STEP: {
          static const char * const stp[] = {
              "2.5k", "5.0k", "6.25k", "10k", "12.5k", "25k", "50k", "100k"
-@@ -696,6 +736,13 @@ void menu_handle_key(uint8_t key)
+@@ -696,13 +736,20 @@ void menu_handle_key(uint8_t key)
          break;
      case MENU_STATE_CATEGORY:
          if (key == KEY_C_MENU) {
@@ -4656,7 +5009,15 @@ index f40c6e9..6fc68da 100644
              const menu_category_t *c = cur_cat();
              if (c->items && c->count > 0) {
                  cur_item_idx = 0;
-@@ -710,18 +757,16 @@ void menu_handle_key(uint8_t key)
+                 list_scroll = 0;
+                 state = MENU_STATE_LIST;
+             }
+-        } else if (key == KEY_HASH) {
++        } else if (key == KEY_HASH || key == KEY_D_BAND) {
+             menu_close();
+         }
+         break;
+@@ -710,25 +757,23 @@ void menu_handle_key(uint8_t key)
          menu_item_t mi = cur_menu_item();
          if (key == KEY_C_MENU) {
              if (mi == MENU_CH_NAME) {
@@ -4683,6 +5044,14 @@ index f40c6e9..6fc68da 100644
                  state = MENU_STATE_EDIT;
                  break;
              }
+             if (mi == MENU_ABOUT_VERSION) break;
+             edit_value = menu_items[mi].get_val();
+             state = MENU_STATE_EDIT;
+-        } else if (key == KEY_HASH) {
++        } else if (key == KEY_HASH || key == KEY_D_BAND) {
+             state = MENU_STATE_CATEGORY;
+         }
+         break;
 @@ -739,11 +784,12 @@ void menu_handle_key(uint8_t key)
              text_input_handle_key(key);
              if (!text_input_is_active()) {
@@ -4701,11 +5070,69 @@ index f40c6e9..6fc68da 100644
                      }
                  }
                  state = MENU_STATE_LIST;
+@@ -754,7 +800,7 @@ void menu_handle_key(uint8_t key)
+             menu_items[mi].set_val(edit_value);
+             if (is_vfo_item(mi)) vfo_save();
+             state = MENU_STATE_LIST;
+-        } else if (key == KEY_HASH) {
++        } else if (key == KEY_HASH || key == KEY_D_BAND) {
+             state = MENU_STATE_LIST;
+         } else {
+             int8_t digit = key_to_digit(key);
+@@ -798,7 +844,7 @@ static void draw_category_view(void)
+     display_printf(MENU_X_PAD, 145, COLOR_DKGRAY, COLOR_BLACK,
+                    "%u/%u", (unsigned)(cur_category + 1), (unsigned)MENU_CATEGORY_COUNT);
+     display_draw_hline(0, 160, LCD_WIDTH, COLOR_DKGRAY);
+-    display_draw_text(MENU_X_PAD, 168, "OK=Enter  #=Exit", COLOR_GRAY, COLOR_BLACK);
++    display_draw_text(MENU_X_PAD, 168, "OK=Enter  Back=Exit", COLOR_GRAY, COLOR_BLACK);
+ }
+ 
+ static void draw_list_view(void)
+@@ -828,7 +874,7 @@ static void draw_list_view(void)
+                    COLOR_DKGRAY, COLOR_BLACK, "%u/%u",
+                    (unsigned)(cur_item_idx + 1), (unsigned)c->count);
+     display_draw_hline(0, 180, LCD_WIDTH, COLOR_DKGRAY);
+-    display_draw_text(MENU_X_PAD, 188, "OK=Edit  #=Back", COLOR_GRAY, COLOR_BLACK);
++    display_draw_text(MENU_X_PAD, 188, "OK=Edit  Back=Return", COLOR_GRAY, COLOR_BLACK);
+ }
+ 
+ static void draw_edit_view(void)
+@@ -839,7 +885,7 @@ static void draw_edit_view(void)
+         display_draw_hline(0, 18, LCD_WIDTH, COLOR_DKGRAY);
+         text_input_draw();
+         display_draw_hline(0, 120, LCD_WIDTH, COLOR_DKGRAY);
+-        display_draw_text(MENU_X_PAD, 130, "OK=Save  #=Cancel", COLOR_GRAY, COLOR_BLACK);
++        display_draw_text(MENU_X_PAD, 130, "OK=Save  Back=Cancel", COLOR_GRAY, COLOR_BLACK);
+         display_draw_text(MENU_X_PAD, 150, "2-9=Letters *=Del", COLOR_DKGRAY, COLOR_BLACK);
+         return;
+     }
+@@ -855,8 +901,8 @@ static void draw_edit_view(void)
+                    "%u..%u", (unsigned)menu_items[mi].min_val,
+                    (unsigned)menu_items[mi].max_val);
+     display_draw_hline(0, 135, LCD_WIDTH, COLOR_DKGRAY);
+-    display_draw_text(MENU_X_PAD, 145, "OK=Save  #=Cancel", COLOR_GRAY, COLOR_BLACK);
+-    display_draw_text(MENU_X_PAD, 165, "Encoder to adjust", COLOR_DKGRAY, COLOR_BLACK);
++    display_draw_text(MENU_X_PAD, 145, "OK=Save  Back=Cancel", COLOR_GRAY, COLOR_BLACK);
++    display_draw_text(MENU_X_PAD, 165, "Arrows or knob to adjust", COLOR_DKGRAY, COLOR_BLACK);
+ }
+ 
+ void menu_draw(void)
 diff --git a/src/app/power.c b/src/app/power.c
-index 4ac1688..cf6fd52 100644
+index 4ac1688..1e25b42 100644
 --- a/src/app/power.c
 +++ b/src/app/power.c
-@@ -18,6 +18,9 @@
+@@ -9,18 +9,18 @@
+  *
+  * Auto power-off: idle counter incremented by power_poll() (~1Hz).
+  *
+- * Hardware power-off: PE0 is the power switch input. A long press
+- * (1.5s) triggers a shutdown sequence that saves state, disables
+- * peripherals, and releases the PB9 power latch. The hardware
+- * regulator then cuts power completely.
++ * Hardware power-off: monitor the rotary switch on PE0. PA11 and PB9
++ * must be released to turn off the board.
+  *
+  * Backlight: direct GPIO on LCD_BL_PORT / LCD_BL_PIN (PC6).
   */
  
  #include "app/power.h"
@@ -4714,7 +5141,52 @@ index 4ac1688..cf6fd52 100644
 +#endif
  #include "app/audio.h"
  #include "app/settings.h"
- #include "kernel/event.h"
+-#include "kernel/event.h"
+ #include "drivers/adc.h"
+ #include "drivers/gpio.h"
+ #include "drivers/lcd.h"
+@@ -51,14 +51,14 @@ static uint8_t  low_batt_alert;       /* 1 = in low-battery state */
+ #define AUTO_KEYLOCK_SECONDS  60
+ static uint32_t keylock_idle_seconds;
+ 
+-/* Power button (PE0) long-press detection.
+- * The power switch is a knob/switch - PE0 reads LOW when pressed.
+- * We debounce at 50 Hz (called from power_button_poll) and require
+- * 75 consecutive LOW reads (~1.5 seconds) for a long press. */
+-#define PWR_BTN_LONG_PRESS_COUNT  75  /* 75 x 20ms = 1.5 seconds */
+-static uint16_t pwr_btn_held_count;
+-static uint8_t  pwr_btn_shutdown_triggered;
++/* Capture PE0 at power-on. Board notes disagree about its polarity.
++ * Trigger only on a sustained transition away from the running position. */
++#define SWITCH_DEBOUNCE_MS 50u
++static uint8_t switch_on_level;
++static uint8_t off_pending;
++static uint32_t off_since;
+ 
++extern uint32_t get_tick(void);
+ extern void delay_ms(uint32_t ms);
+ 
+ /* ========================================================================
+@@ -72,14 +72,17 @@ void power_init(void)
+ {
+     auto_off_minutes = 0;
+     idle_seconds = 0;
+-    pwr_btn_held_count = 0;
+-    pwr_btn_shutdown_triggered = 0;
++    off_pending = 0;
++    gpio_enable_clock(PWR_SWITCH_PORT);
+ 
+     /* Configure PE0 (power switch) as input with pull-up */
+     gpio_config_pin(PWR_SWITCH_PORT, PWR_SWITCH_PIN,
+                     GPIO_MODE_INPUT, GPIO_CNF_PULL);
+     gpio_set_pin(PWR_SWITCH_PORT, PWR_SWITCH_PIN);  /* enable pull-up */
+ 
++    delay_ms(SWITCH_DEBOUNCE_MS);
++    switch_on_level = gpio_read_pin(PWR_SWITCH_PORT, PWR_SWITCH_PIN);
++
+     /* Force highest threshold to 0xBB per RE analysis */
+     batt_thresholds[6] = 0xBB;
+ }
 @@ -93,6 +96,10 @@ void power_init(void)
  
  uint8_t power_read_battery_raw(void)
@@ -4726,7 +5198,75 @@ index 4ac1688..cf6fd52 100644
      return adc_read_battery();
  }
  
-@@ -340,6 +347,9 @@ void power_off(void)
+@@ -283,63 +290,30 @@ void power_breathing_poll(void)
+         breath_counter = 0;
+ }
+ 
+-/* ========================================================================
+- *  power_button_poll - Monitor PE0 for power-off via rotary switch.
+- *
+- *  PE0 is LOW when the switch is in the ON position (grounded by switch).
+- *  PE0 goes HIGH (pulled up) when the switch is turned to the OFF position.
+- *  After 1.5 seconds of sustained HIGH, triggers hardware power-off.
+- * ======================================================================== */
+-
++/* A mechanical switch stays in its new position. Use elapsed time so an
++ * LCD update cannot stretch the debounce interval by dozens of frames. */
+ void power_button_poll(void)
+ {
+-    if (pwr_btn_shutdown_triggered)
++    if (gpio_read_pin(PWR_SWITCH_PORT, PWR_SWITCH_PIN) == switch_on_level) {
++        off_pending = 0;
+         return;
+-
+-    /* PE0 reads LOW when switch is in ON position (grounded).
+-     * When turned to OFF, PE0 floats HIGH via pull-up.
+-     * Detect HIGH = switch moved to off position. */
+-    uint8_t off_pos = (PWR_SWITCH_PORT->IDR & PWR_SWITCH_PIN) ? 1 : 0;
+-
+-    if (off_pos) {
+-        pwr_btn_held_count++;
+-        if (pwr_btn_held_count == 1)
+-            dbg_puts("[PWR] switch -> OFF detected\n");
+-        if (pwr_btn_held_count >= PWR_BTN_LONG_PRESS_COUNT) {
+-            dbg_puts("[PWR] sustained OFF - powering down\n");
+-            pwr_btn_shutdown_triggered = 1;
+-            event_post(EVT_POWER_BUTTON, 1);
+-            power_off();
+-        }
+-    } else {
+-        if (pwr_btn_held_count > 0) {
+-            dbg_puts("[PWR] switch -> ON (cancelled)\n");
+-            event_post(EVT_POWER_BUTTON, 0);
+-        }
+-        pwr_btn_held_count = 0;
++    }
++    uint32_t now = get_tick();
++    if (!off_pending) {
++        off_since = now;
++        off_pending = 1;
++    } else if (now - off_since >= SWITCH_DEBOUNCE_MS) {
++        power_off();
+     }
+ }
+ 
+-/* ========================================================================
+- *  power_off - Hardware power-off via PB9 latch release.
+- *
+- *  OEM shutdown @ 0x0801E2A4: disables RF paths, mutes speaker, clears
+- *  backlight, then releases PB9 latch → hardware cuts Vcc.
+- *
+- *  Sequence:
+- *    1. Disable interrupts (prevent further processing)
+- *    2. Turn off RF (clear PA enable, TX relays)
+- *    3. Turn off LCD backlight and display
+- *    4. Turn off LEDs
+- *    5. Brief shutdown tone (if audio was working)
+- *    6. Release PB9 power latch - hardware cuts power
+- *    7. WFI safety loop (in case hardware doesn't cut immediately)
+- * ======================================================================== */
+-
+ void power_off(void)
  {
      dbg_puts("[PWR] shutdown sequence\n");
  
@@ -4736,7 +5276,43 @@ index 4ac1688..cf6fd52 100644
      __disable_irq();
  
      /* Turn off RF - clear PA enable (PE4) and relay controls */
-@@ -375,6 +385,9 @@ void power_off(void)
+@@ -358,12 +332,31 @@ void power_off(void)
+     gpio_clear_pin(GPIOC, GPIO_PIN_13);  /* red LED off */
+     gpio_clear_pin(GPIOC, GPIO_PIN_14);  /* green LED off */
+ 
+-    /* Release PB9 power latch - hardware regulator cuts power */
++    /* Stock shutdown clears PA11 after detecting the PE0 transition.
++     * Keeping PA11 asserted can supply the board even with PB9 low. */
++    gpio_clear_pin(POWER_OFF_PORT, POWER_OFF_PIN);
+     gpio_clear_pin(GPIO_PB9_PWREN_PORT, GPIO_PB9_PWREN_PIN);
++    __DSB();
+ 
+-    /* Safety: if hardware doesn't cut power, spin with WFI */
+-    for (;;)
+-        __WFI();
++    /* An external supply may keep the MCU alive. Hold the outputs off and
++     * service the bootloader watchdog until the user cycles the switch.
++     * SysTick still counts milliseconds with interrupts masked. */
++    uint8_t saw_off = 0;
++    uint16_t stable_ms = 0;
++    for (;;) {
++        *(volatile uint32_t *)0x40003000UL = 0xAAAAu;
++        if (!(SysTick->CTRL & SYSTICK_CTRL_COUNTFLAG))
++            continue;
++        uint8_t on = gpio_read_pin(PWR_SWITCH_PORT, PWR_SWITCH_PIN) == switch_on_level;
++        if (!on) {
++            saw_off = 1;
++            stable_ms = 0;
++        } else if (saw_off && ++stable_ms >= SWITCH_DEBOUNCE_MS) {
++            __DSB();
++            SCB->AIRCR = SCB_AIRCR_VECTKEY | SCB_AIRCR_SYSRESETREQ;
++            __DSB();
++        }
++    }
+ }
+ 
+ /* ========================================================================
+@@ -375,6 +368,9 @@ void power_off(void)
  
  void power_reset(void)
  {
@@ -4747,7 +5323,7 @@ index 4ac1688..cf6fd52 100644
      __DSB();
      SCB->AIRCR = SCB_AIRCR_VECTKEY | SCB_AIRCR_SYSRESETREQ;
 diff --git a/src/app/radio.c b/src/app/radio.c
-index d5499d5..3a7f7c1 100644
+index d5499d5..123ac8b 100644
 --- a/src/app/radio.c
 +++ b/src/app/radio.c
 @@ -38,6 +38,12 @@
@@ -4845,7 +5421,7 @@ index d5499d5..3a7f7c1 100644
      switch (func_code) {
      case 1:  /* Scan */
          scanner_start(SCAN_VFO);
-@@ -664,8 +700,23 @@ static void action_dispatch(uint8_t func_code)
+@@ -664,8 +700,38 @@ static void action_dispatch(uint8_t func_code)
  
  void radio_handle_key(uint8_t key, uint8_t event_type)
  {
@@ -4858,6 +5434,21 @@ index d5499d5..3a7f7c1 100644
 +    }
 +#endif
      uint8_t digit;
++    if (key >= KEY_UP && key <= KEY_RIGHT && !transmitting) {
++        if (event_type == KEY_EVT_PRESS || event_type == KEY_EVT_REPEAT) {
++            int8_t direction = (key == KEY_UP || key == KEY_RIGHT) ? 1 : -1;
++            menu_state_t menu = menu_get_state();
++            if ((key == KEY_UP || key == KEY_DOWN) &&
++                (menu == MENU_STATE_CATEGORY || menu == MENU_STATE_LIST
++#ifdef DV_APP
++                 || zone_browser_is_active()
++#endif
++                ))
++                direction = -direction;  /* Up moves to the previous list row. */
++            radio_handle_encoder(direction);
++        }
++        return;
++    }
  
 +#ifdef DV_APP
 +    if (zone_browser_is_active()) {
@@ -4869,7 +5460,32 @@ index d5499d5..3a7f7c1 100644
      /* Priority 1: Menu active -> delegate all keys */
      if (menu_get_state() != MENU_STATE_CLOSED) {
          if (event_type == KEY_EVT_PRESS)
-@@ -743,6 +794,10 @@ void radio_handle_key(uint8_t key, uint8_t event_type)
+@@ -679,9 +745,8 @@ void radio_handle_key(uint8_t key, uint8_t event_type)
+             return;
+         digit = key_to_digit(key);
+         if (digit != 0xFF) {
+-            if (freq_entry_digit(digit))
+-                freq_entry_confirm();
+-        } else if (key == KEY_HASH) {
++            freq_entry_digit(digit);
++        } else if (key == KEY_HASH || key == KEY_C_MENU) {
+             freq_entry_confirm();
+         } else if (key == KEY_STAR) {
+             freq_entry_backspace();
+@@ -718,6 +783,12 @@ void radio_handle_key(uint8_t key, uint8_t event_type)
+ 
+     /* All remaining actions trigger on press only */
+     if (event_type == KEY_EVT_REPEAT) {
++#ifdef DV_APP
++        if (key == KEY_VM && !digital_radio_selected()) {
++            scanner_start(vfo_get_state(vfo_get_active())->channel_num == 0xffffu ? SCAN_VFO : SCAN_MEMORY);
++            return;
++        }
++#endif
+         /* Long press on PF keys -> dispatch long function */
+         const settings_t *s = settings_get();
+         if (key == KEY_SIDE1)
+@@ -743,6 +814,10 @@ void radio_handle_key(uint8_t key, uint8_t event_type)
      /* Digit keys 0-9 -> start frequency direct entry */
      digit = key_to_digit(key);
      if (digit != 0xFF) {
@@ -4880,7 +5496,7 @@ index d5499d5..3a7f7c1 100644
          freq_entry_start();
          freq_entry_digit(digit);
          return;
-@@ -757,14 +812,30 @@ void radio_handle_key(uint8_t key, uint8_t event_type)
+@@ -757,15 +832,34 @@ void radio_handle_key(uint8_t key, uint8_t event_type)
          vfo_apply(vfo_get_active());
          break;
      case KEY_HASH:                          /* Up */
@@ -4903,15 +5519,20 @@ index d5499d5..3a7f7c1 100644
          vfo_step(-1);
          vfo_apply(vfo_get_active());
          break;
-     case KEY_B_SCAN:                        /* Start VFO scan */
+-    case KEY_B_SCAN:                        /* Start VFO scan */
++    case KEY_VM:
 +#ifdef DV_APP
-+        if (digital_radio_selected())
-+            break;
-+#endif
++        if (vfo_get_state(vfo_get_active())->channel_num == 0xffffu)
++            vfo_channel_next(vfo_get_active(), 1);
++        else
++            vfo_select_channel(vfo_get_active(), 0xffffu);
++#else
          scanner_start(SCAN_VFO);
++#endif
          break;
      case KEY_SIDE1:                         /* PF1: configurable function */
-@@ -789,6 +860,14 @@ void radio_handle_encoder(int8_t direction)
+     {
+@@ -789,6 +883,14 @@ void radio_handle_encoder(int8_t direction)
  {
      if (!direction)
          return;
@@ -4926,7 +5547,7 @@ index d5499d5..3a7f7c1 100644
  
      /* Menu active -> scroll / adjust */
      if (menu_get_state() != MENU_STATE_CLOSED) {
-@@ -811,6 +890,12 @@ void radio_handle_encoder(int8_t direction)
+@@ -811,6 +913,12 @@ void radio_handle_encoder(int8_t direction)
          return;
  
      /* Normal mode -> tune active VFO */
@@ -5604,7 +6225,7 @@ index 0000000..170a0d2
 +    return rt950_cps_active();
 +}
 diff --git a/src/app/text_input.c b/src/app/text_input.c
-index 04ac066..b6a9ca7 100644
+index 04ac066..ac8a51e 100644
 --- a/src/app/text_input.c
 +++ b/src/app/text_input.c
 @@ -52,7 +52,7 @@ static int key_to_map(uint8_t key)
@@ -5616,6 +6237,41 @@ index 04ac066..b6a9ca7 100644
  #define MULTITAP_TIMEOUT_MS  800
  
  static char    edit_buf[TEXT_INPUT_MAX + 1];
+@@ -108,6 +108,14 @@ static void commit_tap(void)
+     }
+ }
+ 
++uint8_t text_input_poll(void)
++{
++    if (!active || last_map_idx < 0 || get_tick() - last_tap_ms <= MULTITAP_TIMEOUT_MS)
++        return 0;
++    commit_tap();
++    return 1;
++}
++
+ /* Key handler ---------------------------------------------------------- */
+ 
+ void text_input_handle_key(uint8_t key)
+@@ -115,8 +123,7 @@ void text_input_handle_key(uint8_t key)
+     if (!active) return;
+ 
+     /* Check multi-tap timeout */
+-    if (last_map_idx >= 0 && (get_tick() - last_tap_ms) > MULTITAP_TIMEOUT_MS)
+-        commit_tap();
++    (void)text_input_poll();
+ 
+     /* Confirm */
+     if (key == KEY_C_MENU) {
+@@ -215,8 +222,7 @@ void text_input_draw(void)
+     if (!active) return;
+ 
+     /* Check multi-tap timeout for visual feedback */
+-    if (last_map_idx >= 0 && (get_tick() - last_tap_ms) > MULTITAP_TIMEOUT_MS)
+-        commit_tap();
++    (void)text_input_poll();
+ 
+     /* Draw on info bar area */
+     lcd_fill_rect(0, LAYOUT_INFO_Y, LCD_WIDTH, LAYOUT_INFO_H, COLOR_BLACK);
 diff --git a/src/app/vfo.c b/src/app/vfo.c
 index 6ed5d4e..340bc48 100644
 --- a/src/app/vfo.c
@@ -6554,7 +7210,7 @@ index 24389a9..596f1c1 100644
                       COLOR_GRAY, COLOR_BLACK);
  }
 diff --git a/src/drivers/adc.c b/src/drivers/adc.c
-index c66cb40..373f8bf 100644
+index c66cb40..57982d3 100644
 --- a/src/drivers/adc.c
 +++ b/src/drivers/adc.c
 @@ -16,6 +16,11 @@
@@ -6569,7 +7225,22 @@ index c66cb40..373f8bf 100644
  
  /* ========================================================================
   *  adc_init - Enable ADC2 clock, configure pins, power on, calibrate.
-@@ -151,3 +156,54 @@ uint8_t adc_read_rssi(void)
+@@ -107,9 +112,12 @@ uint16_t adc_read_channel(uint8_t channel)
+     /* Start conversion via SWSTART */
+     ADC2->CR2 |= ADC_CR2_SWSTART;
+ 
+-    /* Wait for end of conversion */
++    /* A stalled conversion must not block the keypad or the off switch.
++     * Report zero (battery unavailable/critical) on timeout. */
++    uint32_t started = get_tick();
+     while (!(ADC2->SR & ADC_SR_EOC)) {
+-        /* spin */
++        if (get_tick() - started >= 2u)
++            return 0;
+     }
+ 
+     /* Read and return 12-bit result */
+@@ -151,3 +159,54 @@ uint8_t adc_read_rssi(void)
  {
      return (uint8_t)(adc_read_channel(2) >> 4);
  }
@@ -8007,7 +8678,7 @@ index 0000000..9e32fe4
 +}
 +#endif
 diff --git a/src/main.c b/src/main.c
-index 8f03456..b791682 100644
+index 8f03456..960e02a 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -48,8 +48,10 @@ int main(void)
@@ -8032,6 +8703,15 @@ index 8f03456..b791682 100644
  #include "drivers/calibration.h"
  #include "drivers/flash_wearleveling.h"
  #include "kernel/scheduler.h"
+@@ -102,7 +107,7 @@ extern uint32_t get_tick(void);
+ 
+ 
+ /* Periodic task intervals (ms) - used by sched_register in app_init */
+-#define TICK_KEYPAD_MS      20      /* 50 Hz keypad scan */
++#define TICK_KEYPAD_MS      10      /* 100 Hz keypad scan */
+ #define TICK_ENCODER_MS     5       /* 200 Hz encoder poll */
+ #define TICK_BATTERY_MS     1000    /* 1 Hz battery check */
+ #define TICK_GPS_MS         100     /* 10 Hz GPS parse */
 @@ -111,7 +116,11 @@ extern uint32_t get_tick(void);
  #define TICK_POWER_BTN_MS   20      /* 50 Hz power button monitor */
  #define TICK_BUTTONS_MS     20      /* 50 Hz PTT + side button monitor */
@@ -8044,7 +8724,56 @@ index 8f03456..b791682 100644
  
  /* Feed IWDG early - bootloader enables watchdog before jumping to us */
  #define IWDG_FEED()  (*(volatile uint32_t *)0x40003000UL = 0x0000AAAAUL)
-@@ -297,9 +306,37 @@ static void task_gps(void)
+@@ -130,10 +139,10 @@ static uint8_t keypad_diag_count = 0;
+ static uint8_t encoder_diag_count = 0;
+ 
+ static const char * const key_names[] = {
+-    "1","2","3","A/VFO", "4","5","6","B/SCAN",
++    "1","2","3","A/VFO", "4","5","6","V/M",
+     "7","8","9","C/MENU", "*","0","#","D/BAND",
+-    "C4R0","C4R1","C4R2","C4R3",
+-    "SIDE1","SIDE4"
++    "UP","DOWN","LEFT","RIGHT",
++    "SIDE1","SIDE2"
+ };
+ 
+ /* Unique tone per key (freq x10): each key gets a distinct pitch */
+@@ -158,7 +167,7 @@ static void task_keypad(void)
+     if (keypad_diag_count < 10) {
+         static uint16_t diag_ticks = 0;
+         diag_ticks++;
+-        if (diag_ticks >= 100) {  /* 100 * 20ms = 2s */
++        if (diag_ticks >= 200) {  /* 200 * 10ms = 2s */
+             diag_ticks = 0;
+             keypad_diag_count++;
+             /* Side buttons (PE5/PA12), cols (PC0-3), rows (PD4-7) */
+@@ -178,12 +187,12 @@ static void task_keypad(void)
+             dbg_reg("", pd);
+             uint8_t side1 = (pe >> 5) & 1;  /* PE5 TOP_PROG */
+             (void)side1;
+-            uint8_t side4 = (pa >> 12) & 1; /* PA12 BOT_PROG */
+-            (void)side4;
++            uint8_t side2 = (pa >> 12) & 1; /* PA12 BOT_PROG */
++            (void)side2;
+             dbg_puts(" SIDE1=");
+             dbg_reg("", side1);
+-            dbg_puts(" SIDE4=");
+-            dbg_reg("", side4);
++            dbg_puts(" SIDE2=");
++            dbg_reg("", side2);
+         }
+     }
+ 
+@@ -211,7 +220,7 @@ static void task_keypad(void)
+             dbg_puts("[KEY] repeat: ");
+             dbg_puts(kn);
+             dbg_puts("\n");
+-            event_post(EVT_KEY_PRESS, evt.key);
++            event_post(EVT_KEY_LONG_PRESS, evt.key);
+             break;
+         default:
+             break;
+@@ -297,9 +306,40 @@ static void task_gps(void)
  
  static void task_cps(void)
  {
@@ -8062,9 +8791,12 @@ index 8f03456..b791682 100644
 +    event_t event;
 +    for (unsigned count = 0; count < 4 && event_poll(&event); ++count) {
 +        if (event.type == EVT_KEY_PRESS || event.type == EVT_KEY_RELEASE || event.type == EVT_KEY_LONG_PRESS) {
++            if (event.type != EVT_KEY_RELEASE)
++                display_note_input();
 +            radio_handle_key((uint8_t)event.param, event.type == EVT_KEY_PRESS ? KEY_EVT_PRESS :
 +                             event.type == EVT_KEY_RELEASE ? KEY_EVT_RELEASE : KEY_EVT_REPEAT);
 +        } else if (event.type == EVT_ENCODER_CW || event.type == EVT_ENCODER_CCW) {
++            display_note_input();
 +            radio_handle_encoder(event.type == EVT_ENCODER_CW ? 1 : -1);
 +        }
 +        digital_radio_poll();
@@ -8082,7 +8814,7 @@ index 8f03456..b791682 100644
  /* ========================================================================
   *  audio_diagnostic_v12 - Isolated in own stack frame to prevent
   *  main() stack bloat that causes HardFault during bk4829_init.
-@@ -459,6 +496,7 @@ __attribute__((noinline)) static void audio_diagnostic_v12(void)
+@@ -459,6 +499,7 @@ __attribute__((noinline)) static void audio_diagnostic_v12(void)
  
      dbg_puts("[AUD] === TESTS COMPLETE ===\n");
  }
@@ -8090,7 +8822,15 @@ index 8f03456..b791682 100644
  
  /* ======================================================================== */
  
-@@ -525,6 +563,7 @@ int main(void)
+@@ -519,12 +560,15 @@ int main(void)
+     /* Initialize event queue */
+     event_init();
+ 
++    power_init();
++
+     /* Bring up hardware peripherals */
+     hw_init();
+ 
      /* Initialize application-layer modules and register scheduler tasks */
      app_init();
  
@@ -8098,7 +8838,7 @@ index 8f03456..b791682 100644
      /* ================================================================
       * POST-INIT AUDIO TESTS
       * ================================================================ */
-@@ -652,6 +691,7 @@ int main(void)
+@@ -652,6 +696,7 @@ int main(void)
          /* === AUDIO PATH TESTS (V11) === */
          audio_diagnostic_v12();
      }
@@ -8106,7 +8846,73 @@ index 8f03456..b791682 100644
  
      /* Main loop - never returns */
      dbg_puts("[DBG] entering scheduler\n");
-@@ -1002,6 +1042,11 @@ static void app_init(void)
+@@ -851,13 +896,14 @@ static void hw_init(void)
+                     GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+     gpio_set_pin(LCD_BL_PORT, LCD_BL_PIN);
+ 
++#ifndef DV_APP
+     /* LCD diagnostic: fill screen blue to confirm 8080 bus works */
+     dbg_puts("[DBG] lcd_fill blue...\n");
+     lcd_fill_rect(0, 0, 240, 320, 0x001F);  /* RGB565 blue */
+     IWDG_FEED();
+ 
+     /* -- Audio diagnostic SKIPPED (moved to post-init beep test) -- */
+-
++#endif
+ 
+     /* Configure PTT and side-button inputs with internal pull-ups.
+      * OEM gpio_modes_init leaves PE0-6 as default (floating input).
+@@ -883,8 +929,8 @@ static void hw_init(void)
+     gpio_clear_pin(GPIOA, GPIO_PIN_3);  /* PA3: BT UART OUT, idle LOW */
+     gpio_config_pin(GPIOA, GPIO_PIN_7,  GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+     gpio_clear_pin(GPIOA, GPIO_PIN_7);  /* PA7: RF scan latch, idle LOW */
+-    gpio_config_pin(GPIOA, GPIO_PIN_11, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+-    gpio_set_pin(GPIOA, GPIO_PIN_11);   /* PA11: power-off control, idle HIGH */
++    gpio_config_pin(POWER_OFF_PORT, POWER_OFF_PIN, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
++    gpio_set_pin(POWER_OFF_PORT, POWER_OFF_PIN);   /* PA11: power-off control, idle HIGH */
+     gpio_config_pin(GPIOA, GPIO_PIN_15, GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+     gpio_set_pin(GPIOA, GPIO_PIN_15);   /* PA15: replay control, idle HIGH */
+     gpio_config_pin(GPIOB, GPIO_PIN_2,  GPIO_MODE_OUT_2MHZ, GPIO_CNF_PP);
+@@ -899,6 +945,7 @@ static void hw_init(void)
+     dbg_puts("[DBG] OEM-matching GPIO pins configured\n");
+ 
+ 
++#ifndef DV_APP
+     /* Boot indicator: 3 backlight blinks + beep tone.
+      * Uses blocking delays since super_loop isn't running yet.
+      * Confirms SysTick, DAC, and LCD backlight GPIO are working. */
+@@ -917,6 +964,7 @@ static void hw_init(void)
+         }
+         lcd_backlight_on();  /* leave backlight on */
+     }
++#endif
+ }
+ 
+ /* ========================================================================
+@@ -961,9 +1009,8 @@ static void app_init(void)
+     IWDG_FEED();
+ 
+     /* Auxiliary modules ---------------------------------------------- */
+-    dbg_puts("[DBG] gps+power_init...\n");
++    dbg_puts("[DBG] gps_init...\n");
+     gps_init();
+-    power_init();
+     IWDG_FEED();
+ 
+     /* Apply factory calibration to power thresholds (if cal data valid) */
+@@ -981,7 +1028,11 @@ static void app_init(void)
+ 
+     /* Display last - shows fully-initialized state ------------------- */
+     dbg_puts("[DBG] display_init...\n");
++#ifdef DV_APP
++    display_clear(COLOR_BLACK);  /* LCD already initialized before the splash. */
++#else
+     display_init();
++#endif
+     IWDG_FEED();
+ 
+     /* CPS protocol handler (UART4, always ready).
+@@ -1002,6 +1053,11 @@ static void app_init(void)
       * ================================================================ */
      dbg_puts("[DBG] registering scheduler tasks...\n");
  
@@ -15728,3 +16534,649 @@ index 0000000..b72516c
 +
 +if __name__ == "__main__":
 +    test(sys.argv[1])
+diff --git a/src/app/am_radio.c b/src/app/am_radio.c
+index c3862bb..3666bda 100644
+--- a/src/app/am_radio.c
++++ b/src/app/am_radio.c
+@@ -265,7 +265,7 @@ void am_radio_handle_key(uint8_t key)
+         break;
+ 
+     case KEY_A_VFO:
+-    case KEY_B_SCAN:
++    case KEY_VM:
+         am_radio_cycle_step();
+         break;
+ 
+diff --git a/src/app/fm_radio.c b/src/app/fm_radio.c
+index 8b832c7..356c34f 100644
+--- a/src/app/fm_radio.c
++++ b/src/app/fm_radio.c
+@@ -318,6 +318,7 @@ void fm_radio_handle_key(uint8_t key)
+     case KEY_HASH:                      /* cycle active preset slot 0-9 */
+         active_preset = (uint8_t)((active_preset + 1) % 10);
+         break;
++    case KEY_D_BAND:
+     case KEY_C_MENU:                    /* exit FM mode */
+         fm_radio_exit();
+         break;
+diff --git a/src/app/freq_entry.c b/src/app/freq_entry.c
+index 0f1a69a..772d69b 100644
+--- a/src/app/freq_entry.c
++++ b/src/app/freq_entry.c
+@@ -135,7 +135,8 @@ const char *freq_entry_get_display(void)
+ 
+ uint32_t freq_entry_get_freq_hz(void)
+ {
+-    if (digit_count < 6)
++    /* Three MHz digits are required. Unentered kHz digits are zero. */
++    if (digit_count < 3)
+         return 0;
+ 
+     uint32_t mhz = (uint32_t)digits[0] * 100U +
+diff --git a/src/app/keypad.c b/src/app/keypad.c
+index 01bcdb2..7198326 100644
+--- a/src/app/keypad.c
++++ b/src/app/keypad.c
+@@ -1,47 +1,16 @@
+-/*
+- * keypad.c - Keypad scanner for the RT-950 Pro
+- *
+- * Matches OEM gpio_output_control @ 0x08012FF8 (184B, V0.27).
+- *
+- * OEM scan sequence (verified against assembly lines 29718-29791):
+- *   1. Read PE5 (TOP_PROG) directly - if LOW, return side button code
+- *   2. Read PA12 (BOT_PROG) directly - if LOW, return side button code
+- *   3. Clear PC0-PC3, delay ~10 iterations, quick-check PD4-7
+- *   4. 5-column scan loop: drive one column LOW, read rows
+- *   5. Row decode: 0x70=row0, 0xB0=row1, 0xD0=row2, 0xE0=row3
+- *   6. Key codes from flash lookup table at 0x0802F706 (OEM uses data-driven
+- *      mapping; we use equivalent hardcoded col*4+row)
+- *
+- * CORRECTION (Phase 12): PC5 and PA7 were previously used as scan-enable
+- * and latch gates. The OEM keypad scan at 0x08012FF8 does NOT reference
+- * these pins. They are BK4829 RF scan control pins (SET/CLR @ 0x800DB00).
+- */
+-
++/* Front keypad and two programmable side keys on the RT-950 Pro. */
+ #include "app/keypad.h"
+ #include "drivers/gpio.h"
+ #include "rt950_pinmap.h"
+ 
+-/* ---- Column pin lookup tables ----------------------------------------- */
+-
+-/* Pin to drive LOW for each column scan iteration.
+- * Column 4 drives all low (handled separately). */
+-static const uint16_t col_clear[] = {
+-    GPIO_PIN_0,                         /* col 0 */
+-    GPIO_PIN_1,                         /* col 1 */
+-    GPIO_PIN_2,                         /* col 2 */
+-    GPIO_PIN_3,                         /* col 3 */
+-    GPIO_PIN_0 | GPIO_PIN_1 |           /* col 4 - all low */
+-        GPIO_PIN_2 | GPIO_PIN_3
+-};
+-
+-/* Pins to drive HIGH for each column (complement within PC0-PC3).
+- * OEM loads these from flash at 0x0802F6F2 (5 x uint16_t). */
+-static const uint16_t col_set[] = {
+-    GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3,   /* col 0 */
+-    GPIO_PIN_0 | GPIO_PIN_2 | GPIO_PIN_3,   /* col 1 */
+-    GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_3,   /* col 2 */
+-    GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2,   /* col 3 */
+-    0                                        /* col 4 - none high */
++/* The first column has a permanent connection to ground. Read it with
++ * PC0..3 high before pulling any one of those four columns low. */
++static const uint8_t key_map[KBD_NUM_COLS][KBD_NUM_ROWS] = {
++    { KEY_1,      KEY_4,     KEY_7,      KEY_STAR },
++    { KEY_C_MENU, KEY_A_VFO, KEY_D_BAND, KEY_VM   },
++    { KEY_3,      KEY_6,     KEY_9,      KEY_HASH },
++    { KEY_2,      KEY_5,     KEY_8,      KEY_0    },
++    { KEY_UP,     KEY_DOWN,  KEY_LEFT,   KEY_RIGHT },
+ };
+ 
+ /* Row patterns read from GPIOD IDR bits 4-7 (active-low, masked 0xF0).
+@@ -53,13 +22,11 @@ static const uint16_t col_set[] = {
+ 
+ /* ---- Internal helpers -------------------------------------------------- */
+ 
+-/* Short software delay (~10 loop iterations at 120 MHz).
+- * OEM: delay_short(10) @ 0x08013020, 0x08013056. */
++/* OEM delay_short(10): allow weakly pulled-up rows to settle. */
+ static void scan_delay(void)
+ {
+-    volatile uint32_t n = 10;
+-    while (n--)
+-        ;
++    unsigned cycles = 310;
++    __asm volatile ("1: subs %0, #1\n bne 1b" : "+r"(cycles) : : "cc", "memory");
+ }
+ 
+ /* Read row lines (PD4-PD7) and return masked value (bits 4-7). */
+@@ -125,7 +92,7 @@ uint8_t keypad_scan(void)
+         return KEY_SIDE1;
+ 
+     if (!gpio_read_pin(BOT_PROG_PORT, BOT_PROG_PIN))
+-        return KEY_SIDE4;
++        return KEY_SIDE2;
+ 
+     /* --- Matrix scan (OEM @ 0x08013014-0x0801307C) --- */
+ 
+@@ -140,100 +107,64 @@ uint8_t keypad_scan(void)
+         return KEY_NONE;
+     }
+ 
+-    /* Scan each of 5 columns (OEM loop: r4=0..4 @ 0x08013040-0x0801307A) */
+-    for (uint8_t col = 0; col < 5; col++) {
+-        /* Drive the selected column low, others high.
+-         * OEM: ldrh col_set[col], gpio_bits_set; ldrh col_clear[col], gpio_bits_reset */
+-        if (col_set[col])
+-            gpio_set_pin(KBD_COL_PORT, col_set[col]);
+-        gpio_clear_pin(KBD_COL_PORT, col_clear[col]);
++    for (uint8_t col = 0; col < KBD_NUM_COLS; ++col) {
++        uint16_t low = col ? 1u << (col - 1) : 0;
++        gpio_set_pin(KBD_COL_PORT, KBD_COL_MASK & ~low);
++        if (low)
++            gpio_clear_pin(KBD_COL_PORT, low);
+         scan_delay();
+-
+-        uint8_t rows = read_rows();
+-        if (rows == KBD_ROW_MASK)
+-            continue;   /* no key in this column */
+-
+-        uint8_t row = decode_row(rows);
+-        if (row == 0xFF)
+-            continue;   /* multiple keys or noise */
+-
+-        /* Restore idle state before returning */
+-        gpio_set_pin(KBD_COL_PORT, KBD_COL_MASK);
+-        return (uint8_t)(col * 4 + row);
++        uint8_t row = decode_row(read_rows());
++        if (row != 0xFF) {
++            gpio_set_pin(KBD_COL_PORT, KBD_COL_MASK);
++            return key_map[col][row];
++        }
+     }
+-
+-    /* No key found - restore idle */
+     gpio_set_pin(KBD_COL_PORT, KBD_COL_MASK);
+     return KEY_NONE;
+ }
+ 
+ /* ---- Debounced key-event state machine --------------------------------- */
+ 
+-static uint8_t  prev_key   = KEY_NONE;  /* last accepted key */
+-static uint8_t  db_count   = 0;         /* debounce counter */
+-static uint16_t hold_count = 0;         /* repeat timer */
++static uint8_t accepted = KEY_NONE;
++static uint8_t candidate = KEY_NONE;
++static uint8_t samples;
++static uint16_t held;
+ 
+ uint8_t keypad_get_event(key_event_t *evt)
+ {
+     uint8_t raw = keypad_scan();
+     evt->type = KEY_EVT_NONE;
+-    evt->key  = KEY_NONE;
+-
+-    if (raw != KEY_NONE && raw == prev_key) {
+-        /* Same key still held - handle repeat */
+-        hold_count++;
+-        if (hold_count == KEY_REPEAT_DELAY) {
+-            evt->type = KEY_EVT_REPEAT;
+-            evt->key  = prev_key;
+-            return 1;
+-        }
+-        if (hold_count > KEY_REPEAT_DELAY &&
+-            ((hold_count - KEY_REPEAT_DELAY) % KEY_REPEAT_RATE) == 0) {
+-            evt->type = KEY_EVT_REPEAT;
+-            evt->key  = prev_key;
+-            return 1;
+-        }
+-        return 0;
++    evt->key = KEY_NONE;
++    if (raw != candidate) {
++        candidate = raw;
++        samples = 0;
+     }
++    if (samples < KEY_DEBOUNCE_COUNT)
++        ++samples;
++    if (samples < KEY_DEBOUNCE_COUNT)
++        return 0;
+ 
+-    if (raw != KEY_NONE && raw != prev_key) {
+-        /* New key candidate - debounce */
+-        db_count++;
+-        if (db_count >= KEY_DEBOUNCE_COUNT) {
+-            /* Generate release for previous key if one was held */
+-            if (prev_key != KEY_NONE) {
+-                evt->type = KEY_EVT_RELEASE;
+-                evt->key  = prev_key;
+-                prev_key  = raw;
+-                db_count  = 0;
+-                hold_count = 0;
+-                return 1;
+-            }
+-            /* Accept new press */
+-            prev_key   = raw;
+-            db_count   = 0;
+-            hold_count = 0;
+-            evt->type  = KEY_EVT_PRESS;
+-            evt->key   = raw;
+-            return 1;
++    if (accepted != candidate) {
++        held = 0;
++        if (accepted != KEY_NONE) {
++            evt->type = KEY_EVT_RELEASE;
++            evt->key = accepted;
++            accepted = KEY_NONE;
++        } else {
++            accepted = candidate;
++            evt->type = KEY_EVT_PRESS;
++            evt->key = accepted;
+         }
+-        return 0;
++        return 1;
+     }
+-
+-    /* raw == KEY_NONE */
+-    if (prev_key != KEY_NONE) {
+-        db_count++;
+-        if (db_count >= KEY_DEBOUNCE_COUNT) {
+-            evt->type  = KEY_EVT_RELEASE;
+-            evt->key   = prev_key;
+-            prev_key   = KEY_NONE;
+-            db_count   = 0;
+-            hold_count = 0;
++    if (accepted != KEY_NONE && held < KEY_REPEAT_DELAY) {
++        if (++held == KEY_REPEAT_DELAY) {
++            if (accepted >= KEY_UP && accepted <= KEY_RIGHT)
++                held -= KEY_REPEAT_RATE;
++            evt->type = KEY_EVT_REPEAT;
++            evt->key = accepted;
+             return 1;
+         }
+-        return 0;
+     }
+-
+-    db_count = 0;
+     return 0;
+ }
+diff --git a/include/app/display.h b/include/app/display.h
+index 8b7cfe8..7def524 100644
+--- a/include/app/display.h
++++ b/include/app/display.h
+@@ -136,6 +136,7 @@ void display_printf(uint16_t x, uint16_t y, uint16_t fg, uint16_t bg,
+  * Routes to main screen, menu, or freq-entry screen as appropriate.
+  */
+ void display_update(void);
++void display_note_input(void);
+ 
+ /* Main screen layout rendering --------------------------------------- */
+ 
+diff --git a/include/app/keypad.h b/include/app/keypad.h
+index f9c3128..b1d6625 100644
+--- a/include/app/keypad.h
++++ b/include/app/keypad.h
+@@ -1,7 +1,7 @@
+ /*
+  * keypad.h - Keypad scanner for the RT-950 Pro
+  *
+- * 4x4 matrix: columns PC0-PC3, rows PD4-PD7.
++ * Four driven columns plus a grounded column, with rows on PD4-PD7.
+  * Side buttons PE5 (TOP_PROG) and PA12 (BOT_PROG) read directly
+  * before matrix scan, matching OEM gpio_output_control @ 0x08012FF8.
+  *
+@@ -15,39 +15,32 @@
+ 
+ #include <stdint.h>
+ 
+-/* --- Key codes (column * 4 + row for matrix, fixed codes for GPIO) ------ */
+-#define KEY_1           0       /* C0 R0 */
+-#define KEY_2           1       /* C0 R1 */
+-#define KEY_3           2       /* C0 R2 */
+-#define KEY_A_VFO       3       /* C0 R3 */
+-#define KEY_4           4       /* C1 R0 */
+-#define KEY_5           5       /* C1 R1 */
+-#define KEY_6           6       /* C1 R2 */
+-#define KEY_B_SCAN      7       /* C1 R3 */
+-#define KEY_7           8       /* C2 R0 */
+-#define KEY_8           9       /* C2 R1 */
+-#define KEY_9           10      /* C2 R2 */
+-#define KEY_C_MENU      11      /* C2 R3 */
+-#define KEY_STAR        12      /* C3 R0 */
+-#define KEY_0           13      /* C3 R1 */
+-#define KEY_HASH        14      /* C3 R2 */
+-#define KEY_D_BAND      15      /* C3 R3 */
+-#define KEY_C4R0        16      /* C4 R0 - matrix col 4 (if wired) */
+-#define KEY_C4R1        17      /* C4 R1 */
+-#define KEY_C4R2        18      /* C4 R2 */
+-#define KEY_C4R3        19      /* C4 R3 */
+-/* Direct-GPIO side buttons (OEM returns 0/1 for these; we use 20/21) */
+-#define KEY_SIDE1       20      /* PE5  TOP_PROG - direct GPIO read */
+-#define KEY_SIDE4       21      /* PA12 BOT_PROG - direct GPIO read */
++/* Logical key codes are independent of the switch matrix wiring. */
++#define KEY_1           0
++#define KEY_2           1
++#define KEY_3           2
++#define KEY_A_VFO       3
++#define KEY_4           4
++#define KEY_5           5
++#define KEY_6           6
++#define KEY_VM          7
++#define KEY_7           8
++#define KEY_8           9
++#define KEY_9           10
++#define KEY_C_MENU      11
++#define KEY_STAR        12
++#define KEY_0           13
++#define KEY_HASH        14
++#define KEY_D_BAND      15
++#define KEY_UP          16
++#define KEY_DOWN        17
++#define KEY_LEFT        18
++#define KEY_RIGHT       19
++#define KEY_SIDE1       20      /* PE5 */
++#define KEY_SIDE2       21      /* PA12 */
+ #define KEY_COUNT       22
+ #define KEY_NONE        0xFF
+-
+-/* Legacy aliases: PTT is NOT on the keypad matrix - it's a standalone
+- * GPIO (PE3) monitored by task_buttons(). These defines allow app code
+- * to reference side button functions by their original names. */
+-#define KEY_PTT         0xE3    /* PE3 PTT - standalone GPIO, not matrix */
+-#define KEY_SIDE2       KEY_C4R2  /* legacy alias for matrix col4 row2 */
+-#define KEY_SIDE3       KEY_C4R3  /* legacy alias for matrix col4 row3 */
++#define KEY_PTT         0xE3    /* PE3, handled separately from the matrix */
+ 
+ /* --- Key event types ---------------------------------------------------- */
+ typedef enum {
+@@ -64,8 +57,8 @@ typedef struct {
+ 
+ /* --- Timing (in units of keypad_get_event() call intervals) ------------- */
+ #define KEY_DEBOUNCE_COUNT  3   /* calls before accepting a press */
+-#define KEY_REPEAT_DELAY   30   /* calls before first repeat */
+-#define KEY_REPEAT_RATE     6   /* calls between subsequent repeats */
++#define KEY_REPEAT_DELAY   60   /* calls before first repeat */
++#define KEY_REPEAT_RATE    12   /* calls between subsequent repeats */
+ 
+ /* --- API ---------------------------------------------------------------- */
+ 
+@@ -81,7 +74,7 @@ uint8_t keypad_scan(void);
+ 
+ /*
+  * Debounced key event detector.
+- * Call periodically (e.g. every 20 ms).
++ * Call periodically (e.g. every 10 ms).
+  * Fills *evt with press / repeat / release events.
+  * Returns 1 if an event is available, 0 otherwise.
+  */
+diff --git a/include/app/power.h b/include/app/power.h
+index a45bdff..5108771 100644
+--- a/include/app/power.h
++++ b/include/app/power.h
+@@ -6,8 +6,7 @@
+  * Voltage formula: mV = ADC_8bit x 482 / 10  (verified: 0xBB -> 9.01V).
+  * Thresholds loaded from flash calibration at 0xF200.
+  *
+- * Power button: PE0 monitored for long-press (1.5s) to trigger
+- * hardware power-off via PB9 latch release.
++ * Power button: PE0 monitors the knob switch. Shutdown releases PA11 and PB9.
+  *
+  * Auto power-off: countdown timer triggers same hardware power-off.
+  * Backlight: GPIO toggle on PC6 + PB3 (no PWM).
+@@ -54,12 +53,10 @@ void power_set_auto_off(uint16_t minutes);  /* 0 = disabled */
+ void power_reset_idle_timer(void);          /* Call on any user activity */
+ void power_poll(void);                      /* Call from main loop ~1Hz */
+ 
+-/* Power button (PE0) long-press monitor. Call at ~50Hz.
+- * After 1.5 seconds of continuous press, triggers power_off(). */
++/* Poll the debounced PE0 power switch at ~50 Hz. */
+ void power_button_poll(void);
+ 
+-/* Hardware power-off: saves state, disables peripherals, releases
+- * PB9 latch. Hardware regulator cuts power. Does not return. */
++/* Shut down peripherals and release the board power controls. Does not return. */
+ void power_off(void);
+ 
+ /* MCU reset via NVIC SYSRESETREQ. Use for error recovery. */
+diff --git a/include/app/text_input.h b/include/app/text_input.h
+index a72da22..ff54a48 100644
+--- a/include/app/text_input.h
++++ b/include/app/text_input.h
+@@ -32,5 +32,6 @@ void text_input_handle_encoder(int8_t direction);
+ 
+ /* Draw the editor UI (call from display refresh) */
+ void text_input_draw(void);
++uint8_t text_input_poll(void);
+ 
+ #endif /* APP_TEXT_INPUT_H */
+diff --git a/tools/test_controls.py b/tools/test_controls.py
+new file mode 100644
+index 0000000..1759f6c
+--- /dev/null
++++ b/tools/test_controls.py
+@@ -0,0 +1,225 @@
++"""Exercise the RT-950 front panel, LCD refresh and power switch on the ARM ELF."""
++import sys
++
++from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
++from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
++                               UC_ARM_REG_R3, UC_ARM_REG_PC, UC_ARM_REG_LR)
++
++from test_wide_voice_tx import Firmware, FLASH
++
++A, B, C, D, E = (0x40010800, 0x40010C00, 0x40011000, 0x40011400, 0x40011800)
++IDR, SET, CLEAR = 8, 16, 20
++ARGS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
++
++
++def intercept(fw, name, callback):
++    def invoke(cpu, *unused):
++        result = callback(*(cpu.reg_read(reg) for reg in ARGS))
++        if result is not None:
++            cpu.reg_write(UC_ARM_REG_R0, result)
++        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
++    address = fw.symbols[name] & ~1
++    fw.cpu.hook_add(UC_HOOK_CODE, invoke, begin=address, end=address)
++
++
++def advance(fw, ms):
++    tick = fw.symbols["systick_ms"]
++    fw.write(tick, (fw.reg(tick) + ms) & 0xffffffff)
++
++
++def keypad(elf):
++    fw = Firmware(elf)
++    # Front panel labels by physical row PD7..PD4 and column GND, PC0..PC3.
++    wiring = (("1", "OK", "3", "2", "Up"), ("4", "ABC", "6", "5", "Down"),
++              ("7", "Back", "9", "8", "Left"), ("*", "VM", "#", "0", "Right"))
++    codes = ("1", "2", "3", "ABC", "4", "5", "6", "VM", "7", "8", "9",
++             "OK", "*", "0", "#", "Back", "Up", "Down", "Left", "Right")
++    position = {label: (row, col) for row, labels in enumerate(wiring)
++                for col, label in enumerate(labels)}
++    columns = 15
++    closed = None
++
++    def select(cpu, access, addr, size, value, data):
++        nonlocal columns
++        assert value & ~15 == 0
++        columns = columns | value if addr == C + SET else columns & ~value
++
++    def sense(*unused):
++        bits = 0xf0
++        if closed is not None:
++            row, col = position[closed]
++            if col == 0 or not (columns & (1 << (col - 1))):
++                bits &= ~(1 << (7 - row))
++        fw.write(D + IDR, bits)
++
++    fw.write(A + IDR, 1 << 12)
++    fw.write(E + IDR, (1 << 5) | (1 << 3))
++    fw.cpu.hook_add(UC_HOOK_MEM_WRITE, select, begin=C + SET, end=C + CLEAR)
++    fw.cpu.hook_add(UC_HOOK_MEM_READ, sense, begin=D + IDR, end=D + IDR)
++    fw.call("keypad_init")
++    assert fw.call("keypad_scan") == 255 and columns == 15
++    for expected, closed in enumerate(codes):
++        actual = fw.call("keypad_scan")
++        assert actual == expected and columns == 15, (closed, actual, expected)
++    closed = None
++    for port, pin, expected in ((E, 5, 20), (A, 12, 21)):
++        saved = fw.reg(port + IDR)
++        fw.write(port + IDR, saved & ~(1 << pin))
++        assert fw.call("keypad_scan") == expected
++        fw.write(port + IDR, saved)
++
++    def sample(label, count=4):
++        nonlocal closed
++        closed = label
++        for _ in range(count):
++            fw.call("task_keypad")
++            fw.call("task_radio")
++
++    # Model the RF and SPI devices below the input-to-application event path.
++    for name in ("bk4829_read_reg", "bk4829_write_reg", "wl_write"):
++        intercept(fw, name, lambda *_: 0)
++    fw.call("event_init")
++    fw.call("menu_init")
++    sample("OK", 1)
++    sample(None, 1)
++    sample("OK", 2)
++    assert fw.call("menu_get_state") == 0, "bounce entered menu"
++    sample("OK", 85)
++    assert fw.call("menu_get_state") == 1, "held OK should open menu once"
++    sample("Down")
++    assert fw.cpu.mem_read(fw.symbols["cur_category"], 1)[0] == 1
++    sample("Up")
++    assert fw.cpu.mem_read(fw.symbols["cur_category"], 1)[0] == 0
++    sample("OK")
++    assert fw.call("menu_get_state") == 2
++    sample("Back")
++    assert fw.call("menu_get_state") == 1
++    sample(None)
++    sample("Back")
++    assert fw.call("menu_get_state") == 0
++    for digit in "145500":
++        sample(None)
++        sample(digit)
++    assert not fw.call("freq_entry_is_active")
++    assert fw.reg(fw.call("vfo_get_state", 0)) == 145500000
++    for digit in "14652":
++        sample(digit)
++    sample("OK")
++    assert not fw.call("freq_entry_is_active")
++    assert fw.reg(fw.call("vfo_get_state", 0)) == 146520000
++    # One populated OEM-format SPI memory slot, with a distinct frequency.
++    slot = bytes.fromhex("4380750043807500") + bytes(24)
++    def flash_read(address, destination, length, unused):
++        data = slot[address:address + length].ljust(length, b"\xff")
++        fw.cpu.mem_write(destination, data)
++    intercept(fw, "spi_flash_read", flash_read)
++    sample("VM")
++    assert fw.reg(fw.call("vfo_get_state", 0)) == 438075000
++    sample(None)
++    sample("VM")
++    assert fw.reg(fw.call("vfo_get_state", 0)) == 146520000
++    sample("ABC")
++    assert fw.call("vfo_get_active") == 1
++    sample("ABC", 80)
++    assert fw.call("vfo_get_active") == 1
++    print("20 front keys, both side inputs, debounce, holds, menu navigation, A/B, V/M and direct entry passed")
++
++
++def refresh(elf):
++    fw = Firmware(elf)
++    rects = []
++    intercept(fw, "lcd_fill_rect", lambda *rect: rects.append(rect))
++    for name in ("lcd_draw_glyph", "display_draw_char"):
++        intercept(fw, name, lambda *_: None)
++    strength = 0
++    intercept(fw, "bk4829_read_rssi", lambda *_: strength)
++    adc2 = 0x40012800
++    fw.cpu.hook_add(UC_HOOK_MEM_READ, lambda *_: fw.write(adc2, 2), begin=adc2, end=adc2)
++    fw.write(adc2 + 0x4c, 0xc00)
++    def draw():
++        rects.clear()
++        fw.call("display_update")
++        return list(rects)
++
++    upper, lower = (0, 20, 240, 140), (0, 160, 240, 80)
++    first = draw()
++    assert upper in first and lower in first
++    for _ in range(20):
++        advance(fw, 130)
++        assert all(y < 20 and h < 20 for x, y, w, h in draw()), "idle screen cleared"
++    strength = 260
++    meter = draw()
++    assert any(240 <= y < 270 for x, y, w, h in meter)
++    assert all(y < 20 or (240 <= y < 270 and w < 240) for x, y, w, h in meter)
++    fw.write(fw.call("vfo_get_state", 1), 438075000)
++    changed = draw()
++    assert lower in changed and upper not in changed
++    fw.call("menu_open")
++    assert draw()
++    assert not draw(), "stationary menu repeatedly cleared"
++    fw.call("menu_handle_encoder", 1)
++    fw.call("display_note_input")
++    assert draw() and not draw()
++    fw.call("menu_handle_key", 15)  # Back from category view
++    first = draw()
++    assert upper in first and lower in first
++    print("Idle VFO and menus, live signal meter, single-pane refresh and screen transitions passed")
++
++
++def unready_adc(elf):
++    fw = Firmware(elf)
++    assert fw.call("adc_read_channel", 0, budget=50000) == 0, "unready battery ADC blocked"
++
++
++def shutdown(elf):
++    for on_level in (0, 1):
++        fw = Firmware(elf)
++        fw.write(E + IDR, on_level)
++        fw.call("power_init")
++        for _ in range(80):
++            fw.call("power_button_poll")
++        fw.write(E + IDR, 1 - on_level)
++        fw.call("power_button_poll")
++        advance(fw, 20)
++        fw.call("power_button_poll")
++        fw.write(E + IDR, on_level)
++        advance(fw, 90)
++        fw.call("power_button_poll")
++        fw.write(E + IDR, 1 - on_level)
++        fw.call("power_button_poll")
++        advance(fw, 55)
++
++        releases = []
++        feeds = 0
++        reset_at = None
++        def gpio(cpu, access, addr, size, value, data):
++            if (addr, value) in ((A + CLEAR, 0x800), (B + CLEAR, 0x200)):
++                releases.append(addr)
++            assert (addr, value) not in ((A + SET, 0x800), (B + SET, 0x200))
++
++        def watchdog(cpu, access, addr, size, value, data):
++            nonlocal feeds
++            assert releases == [A + CLEAR, B + CLEAR], "shutdown left a power latch active"
++            assert value == 0xaaaa
++            feeds += 1
++            if feeds == 100:
++                fw.write(E + IDR, on_level)
++        def reset(cpu, access, addr, size, value, data):
++            nonlocal reset_at
++            assert value == 0x05fa0004
++            reset_at = feeds
++            cpu.emu_stop()
++        fw.write(0xe000e010, 1 << 16)
++        fw.cpu.hook_add(UC_HOOK_MEM_WRITE, gpio, begin=A + SET, end=B + CLEAR)
++        fw.cpu.hook_add(UC_HOOK_MEM_WRITE, watchdog, begin=0x40003000, end=0x40003000)
++        fw.cpu.hook_add(UC_HOOK_MEM_WRITE, reset, begin=0xe000ed0c, end=0xe000ed0c)
++        fw.cpu.reg_write(UC_ARM_REG_LR, FLASH | 1)
++        fw.cpu.emu_start(fw.symbols["power_button_poll"] | 1, FLASH, count=200000)
++        assert reset_at is not None and reset_at >= 149, (on_level, releases, feeds, reset_at)
++    print("Switch bounce, both input polarities, PA11/PB9 release and externally powered restart passed")
++
++
++if __name__ == "__main__":
++    tests = {"keypad": keypad, "refresh": refresh, "shutdown": shutdown, "adc": unready_adc}
++    for name in sys.argv[2:] or tests:
++        tests[name](sys.argv[1])
