@@ -71,15 +71,16 @@ Physical flashing and RF operation on this hardware remain unverified.
 SHA-256 for `rt950-pro-digital-experimental.btf`
 
 ```text
-b468c88eba6380aed025c8a5e9450127076572f2f25d6b03224dd0f033b060ab
+c484b3492b08d870597f3ddbfe3aee92df5310762843740523abd51750dd432b
 ```
 
 ## Corresponding source
 
 The firmware is distributed under GPL-3.0. Check out
 [Hertzz58/Radtel-RT950-Pro-Firmware at 6c4d419](https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware/tree/6c4d419b71eba8e227d9c0de322a51bbb1b755fc)
-and apply [rt950-digital-source.patch](rt950-digital-source.patch), then
-[talkaround-key-vfo-home.patch](talkaround-key-vfo-home.patch).
+and apply [rt950-digital-source.patch](rt950-digital-source.patch),
+[talkaround-key-vfo-home.patch](talkaround-key-vfo-home.patch) and
+[battery-poll.patch](battery-poll.patch) in that order.
 The resulting `docs/digital-voice.md` gives the exact dependency revisions;
 `docs/rt950-web-cps.md` documents the native codeplug and transport ABI.
 The supplied image was built with Arm GNU Toolchain 14.3.Rel1.
@@ -142,9 +143,11 @@ tone match. A keypad beep temporarily uses the speaker and then returns it to
 the receiver. On digital voice channels the indicators follow decoded frames
 and clear after a call ends or frames stop arriving.
 
-The voltage, bars and low-battery warning use the same sample from the
-battery divider in analog and digital modes. A failed conversion displays
-`--.-`. A valid low reading still triggers the low-battery indication.
+The voltage, bars and low-battery warning share a reading at the first
+power tick and every 60 seconds thereafter. A low battery can take up to a
+minute to detect. A failed conversion displays `--.-` and retries on the next
+one-second tick. The keypad lock, automatic shutdown and warning beep timers
+continue to run once per second.
 
 The receiver regression test runs the compiled ARM firmware against simulated
 carrier, tone, RSSI and battery inputs. Actual speaker output and the voltage

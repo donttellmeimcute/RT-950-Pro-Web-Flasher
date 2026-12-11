@@ -28,7 +28,7 @@
     <section class="card" aria-labelledby="image-title">
       <h2 id="image-title">1. Select firmware</h2>
       <button id="experimental-button" type="button" class="secondary" aria-describedby="experimental-details">Select Digital Firmware (Experimental)</button>
-      <p id="experimental-details">RT-950 Pro only. This build fixes receive audio, the signal meter, the green RX LED and battery readings. It includes the front-panel, display and power-switch fixes. Labels and frequencies use embedded fonts. It supports digital PTT transmission and reception for M17, DMR, P25 Phase 1, YSF DN, YSF VW and D-STAR. Configure channels in the <a href="https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/">main Web CPS</a>. Digital RF uses calibrated Low power; physical RF operation still needs hardware testing. <a href="firmware/rt950-digital-source.patch">Source patch</a> · <a href="firmware/README.md">Build and usage details</a></p>
+      <p id="experimental-details">RT-950 Pro only. The radio checks the battery at startup and once a minute. This build includes the receive audio, signal meter and green RX LED fixes. It includes the front-panel, display and power-switch fixes. Labels and frequencies use embedded fonts. It supports digital PTT transmission and reception for M17, DMR, P25 Phase 1, YSF DN, YSF VW and D-STAR. Configure channels in the <a href="https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/">main Web CPS</a>. Digital RF uses calibrated Low power; physical RF operation still needs hardware testing. <a href="firmware/rt950-digital-source.patch">Source patch</a> · <a href="firmware/README.md">Build and usage details</a></p>
       <label class="file-picker" for="firmware-file">
         <span>Choose a <code>.btf</code> firmware file</span>
         <input id="firmware-file" type="file" accept=".btf,application/octet-stream">
@@ -62,6 +62,6 @@
       <p>Original flasher by <a href="https://github.com/nicsure/RT-950-Pro-Web-Flasher">nicsure</a>. Experimental firmware based on <a href="https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware">Hertzz58's RT-950 Pro firmware</a>.</p>
     </footer>
   </main>
-  <script type="module" src="app.js?v=b468c88eba63"></script>
+  <script type="module" src="app.js?v=c484b3492b08"></script>
 </body>
 </html>

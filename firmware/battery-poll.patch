@@ -1,0 +1,102 @@
+diff --git a/src/main.c b/src/main.c
+--- a/src/main.c
++++ b/src/main.c
+@@ -109,7 +109,7 @@
+ /* Periodic task intervals (ms) - used by sched_register in app_init */
+ #define TICK_KEYPAD_MS      10      /* 100 Hz keypad scan */
+ #define TICK_ENCODER_MS     5       /* 200 Hz encoder poll */
+-#define TICK_BATTERY_MS     1000    /* 1 Hz battery check */
++#define TICK_POWER_MS       1000    /* Idle, keypad lock and warning timers count seconds. */
+ #define TICK_GPS_MS         100     /* 10 Hz GPS parse */
+ #define TICK_DISPLAY_MS     33      /* ~30 fps display refresh */
+ #define TICK_DUALWATCH_MS   200     /* 5 Hz dual-watch RSSI check */
+@@ -1066,7 +1066,7 @@
+     sched_register("display",   display_update,        TICK_DISPLAY_MS);
+     sched_register("gps",       task_gps,              TICK_GPS_MS);
+     sched_register("dualwatch", radio_dual_watch_poll, TICK_DUALWATCH_MS);
+-    sched_register("battery",   power_poll,            TICK_BATTERY_MS);
++    sched_register("power",     power_poll,            TICK_POWER_MS);
+     sched_register("audio",     audio_poll,            TICK_AUDIO_MS);
+     sched_register("cps",       task_cps,              TICK_CPS_MS);
+ 
+diff --git a/src/app/power.c b/src/app/power.c
+--- a/src/app/power.c
++++ b/src/app/power.c
+@@ -39,6 +39,10 @@
+     0x86, 0x8C, 0x92, 0x98, 0x9E, 0xA4, 0xBB
+ };
+ 
++#define BATTERY_POLL_MS 60000u
++static uint8_t battery_sample;
++static uint32_t battery_sample_ms;
++
+ static uint16_t auto_off_minutes;
+ static uint32_t idle_seconds;
+ 
+@@ -70,6 +74,7 @@
+ 
+ void power_init(void)
+ {
++    battery_sample = 0;  /* First power tick after ADC setup takes a fresh reading. */
+     auto_off_minutes = 0;
+     idle_seconds = 0;
+     off_pending = 0;
+@@ -95,8 +100,6 @@
+     return adc_read_battery();
+ }
+ 
+-static uint8_t battery_sample;
+-
+ /* ========================================================================
+  *  power_get_battery_level - Map ADC reading to battery_level_t.
+  *
+@@ -163,8 +166,12 @@
+ 
+ void power_poll(void)
+ {
+-    /* Sample once for the gauge, voltage text and warning. */
+-    battery_sample = power_read_battery_raw();
++    /* Share one sample across all indicators. Retry a missing conversion on the next tick. */
++    uint32_t now = get_tick();
++    if (!battery_sample || now - battery_sample_ms >= BATTERY_POLL_MS) {
++        battery_sample = power_read_battery_raw();
++        battery_sample_ms = now;
++    }
+ 
+     /* Auto power-off countdown */
+     if (auto_off_minutes != 0) {
+diff --git a/tools/test_receiver.py b/tools/test_receiver.py
+--- a/tools/test_receiver.py
++++ b/tools/test_receiver.py
+@@ -111,18 +111,29 @@
+         fw.write(adc + 0x4c, raw << 4 if channel == 1 else 32)
+     fw.cpu.hook_add(UC_HOOK_MEM_READ, status, begin=adc, end=adc)
+     fw.cpu.hook_add(UC_HOOK_MEM_READ, sample, begin=adc + 0x4c, end=adc + 0x4c)
++    # The emulator increments SysTick on every clock read, including ADC reads.
++    # Set absolute times so those increments cannot shift the boundary under test.
++    def poll_at(ms):
++        fw.write(fw.symbols["systick_ms"], ms & 0xffffffff)
++        fw.call("power_poll")
++
++    now = 0xffff8000  # First interval crosses the millisecond counter wrap.
+     for mode in (0, 5, 0):
+         fw.call("vfo_set_modulation", 0, mode)
+         for raw, low in ((172, False), (132, True), (172, False)):
+             channels.clear()
+-            fw.call("power_poll")
++            poll_at(now)
+             assert fw.call("power_get_battery_mv") == raw * 482 // 10
+             assert bool(fw.call("power_is_low_batt_alert")) == low
+             assert channels == [1], "one PA1 reading should feed every battery indicator"
++            poll_at(now + 59999)
++            assert channels == [1], "battery was sampled before the minute elapsed"
++            now += 60000
+     ready = False
+-    fw.call("power_poll")
++    poll_at(now)
+     assert fw.call("power_get_battery_level") == 8 and not fw.call("power_is_low_batt_alert")
+     ready = True
++    advance(fw, 1000)  # Failed conversions should not leave the gauge blank for a minute.
+     fw.call("power_poll")
+     assert fw.call("power_get_battery_level") != 8
+     print("Battery divider in FM and DMR, real low battery, missing conversion, and recovery passed")

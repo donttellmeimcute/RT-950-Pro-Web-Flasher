@@ -414,28 +414,47 @@ index f50b4ce..015c052 100644
      vfo_states[vfo].channel_num = index;
  #ifdef DV_APP
 diff --git a/tools/test_controls.py b/tools/test_controls.py
-index 7a234e2..8a3c84f 100644
 --- a/tools/test_controls.py
 +++ b/tools/test_controls.py
-@@ -127,16 +127,29 @@ def keypad(elf):
-     fw.call("vfo_set_offset_dir", 0, 1)
-     fw.call("vfo_set_offset_freq", 0, 600000)
-     assert fw.call("vfo_get_tx_freq", 0) == 147120000
--    fw.call("vfo_talkaround_toggle", 0)
+@@ -95,9 +95,11 @@
+     sample("OK")
+     assert fw.call("menu_get_state") == 2
+     sample("Back")
++    sample(None)
+     assert fw.call("menu_get_state") == 1
+     sample(None)
+     sample("Back")
++    sample(None)
+     assert fw.call("menu_get_state") == 0
+     for digit in "145500":
+         sample(None)
+@@ -117,14 +119,37 @@
+     intercept(fw, "spi_flash_read", flash_read)
+     sample("VM")
+     assert fw.reg(fw.call("vfo_get_state", 0)) == 438075000
+-    sample(None)
+-    sample("VM")
++    sample("Back", 75)
+     assert fw.reg(fw.call("vfo_get_state", 0)) == 146520000
++    sample(None)
++    assert fw.reg(fw.call("vfo_get_state", 0)) == 146520000
++
++    fw.call("vfo_set_offset_dir", 0, 1)
++    fw.call("vfo_set_offset_freq", 0, 600000)
++    assert fw.call("vfo_get_tx_freq", 0) == 147120000
 +    pf1, press, repeat, release = 20, 1, 2, 3
 +    fw.call("set_pf1_short", 8)
 +    fw.call("set_pf1_long", 8)
 +    fw.call("radio_handle_key", pf1, press)
 +    assert fw.call("vfo_get_voice_tx_freq", 0) == 147120000
 +    fw.call("radio_handle_key", pf1, release)
-     assert fw.call("vfo_get_voice_tx_freq", 0) == 146520000
-     assert fw.call("vfo_get_tx_freq", 0) == 147120000
--    fw.call("vfo_talkaround_toggle", 0)
++    assert fw.call("vfo_get_voice_tx_freq", 0) == 146520000
++    assert fw.call("vfo_get_tx_freq", 0) == 147120000
 +    fw.call("radio_handle_key", pf1, press)
 +    fw.call("radio_handle_key", pf1, repeat)
 +    assert fw.call("vfo_get_voice_tx_freq", 0) == 147120000
 +    fw.call("radio_handle_key", pf1, release)
-     assert fw.call("vfo_get_voice_tx_freq", 0) == 147120000
++    assert fw.call("vfo_get_voice_tx_freq", 0) == 147120000
 +    fw.call("vfo_set_tx_enabled", 0, 0)
 +    fw.call("radio_handle_key", pf1, press)
 +    fw.call("radio_handle_key", pf1, release)
