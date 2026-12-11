@@ -71,17 +71,18 @@ Physical flashing and RF operation on this hardware remain unverified.
 SHA-256 for `rt950-pro-digital-experimental.btf`
 
 ```text
-4f373987f36b7dfc31741e05d16f01587bd065c6d77b1cadb4c682c9f241774d
+b468c88eba6380aed025c8a5e9450127076572f2f25d6b03224dd0f033b060ab
 ```
 
 ## Corresponding source
 
 The firmware is distributed under GPL-3.0. Check out
 [Hertzz58/Radtel-RT950-Pro-Firmware at 6c4d419](https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware/tree/6c4d419b71eba8e227d9c0de322a51bbb1b755fc)
-and apply [rt950-digital-source.patch](rt950-digital-source.patch).
+and apply [rt950-digital-source.patch](rt950-digital-source.patch), then
+[talkaround-key-vfo-home.patch](talkaround-key-vfo-home.patch).
 The resulting `docs/digital-voice.md` gives the exact dependency revisions;
 `docs/rt950-web-cps.md` documents the native codeplug and transport ABI.
-The supplied image was built with xPack Arm GNU Toolchain 14.2.1-1.1.
+The supplied image was built with Arm GNU Toolchain 14.3.Rel1.
 
 ```sh
 make digital-firmware
@@ -114,7 +115,11 @@ screen edge.
 The scanner now reads the 20 front keys in their board wiring order, including
 the four arrows, plus the two programmable side inputs. **OK** opens the menu,
 **Back** goes up one level, **A/B/C** selects the active VFO and **V/M** switches
-between VFO and programmed channels. Consecutive key changes are debounced
+between VFO and programmed channels. Hold **Back** to open the saved VFO.
+In **User Key**, assign **Talk Around** to a short press or hold of PF1/PF2.
+On split FM and DMR channels, it selects the receive frequency for voice TX and
+shows **TA**. Press the assigned key again to restore the programmed offset.
+Consecutive key changes are debounced
 individually. Enter six digits to tune, or confirm after the MHz digits with
 **OK** to fill the remaining places with zeros.
 
