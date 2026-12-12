@@ -1,0 +1,201 @@
+diff --git a/include/app/display.h b/include/app/display.h
+index 7def524..0d4d312 100644
+--- a/include/app/display.h
++++ b/include/app/display.h
+@@ -61,6 +61,9 @@
+ #define COLOR_ORANGE    0xFD20
+ #define COLOR_CYAN      0x07FF
+ 
++/* Shared by the menu font, the main bitmap font and solid fills. */
++uint16_t display_theme_color(uint16_t color);
++
+ /* Screen layout geometry --------------------------------------------- */
+ #define LAYOUT_STATUS_Y     0
+ #define LAYOUT_STATUS_H     20
+diff --git a/include/app/menu.h b/include/app/menu.h
+index 9b6f677..cd48ccc 100644
+--- a/include/app/menu.h
++++ b/include/app/menu.h
+@@ -111,6 +111,7 @@ typedef enum {
+     MENU_MEMORY_MODE,
+     MENU_PF1_SHORT, MENU_PF1_LONG, MENU_PF2_SHORT, MENU_PF2_LONG,
+ #endif
++    MENU_THEME,
+     /* Count */
+     MENU_ITEM_COUNT,
+ } menu_item_t;
+diff --git a/include/app/settings.h b/include/app/settings.h
+index f289897..c2de44b 100644
+--- a/include/app/settings.h
++++ b/include/app/settings.h
+@@ -84,8 +84,8 @@ typedef struct __attribute__((packed)) {
+     uint8_t  aprs_enable;       /* 0=OFF, 1=ON */
+     uint8_t  crossband_mode;    /* 0=OFF, 1=A->B, 2=B->A, 3=Duplex */
+ 
+-    /* Padding to 128 bytes for WL record alignment */
+-    uint8_t  _reserved[67];
++    uint8_t  night_green;        /* Only 1 enables green. Zero and erased records keep the original colors. */
++    uint8_t  _reserved[66];
+ } settings_t;
+ 
+ _Static_assert(sizeof(settings_t) == 128, "settings_t must be 128 bytes");
+diff --git a/src/app/display.c b/src/app/display.c
+index 805afc1..de15747 100644
+--- a/src/app/display.c
++++ b/src/app/display.c
+@@ -166,6 +166,22 @@ void display_clear(uint16_t color)
+     lcd_fill_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, color);
+ }
+ 
++uint16_t display_theme_color(uint16_t color)
++{
++    if (settings_get()->night_green != 1) return color;
++    /* RGB565 with the red and blue channels off. Keep warnings brighter than text. */
++    switch (color) {
++    case COLOR_BLACK:     return COLOR_BLACK;
++    case COLOR_DARK_GRAY: return 26u << 5;
++    case COLOR_GRAY:      return 34u << 5;
++    case COLOR_GREEN:     return 37u << 5;
++    case COLOR_YELLOW:
++    case COLOR_ORANGE:    return 46u << 5;
++    case COLOR_RED:       return 52u << 5;
++    default:              return 42u << 5;
++    }
++}
++
+ /* ========================================================================
+  *  display_draw_char - Render a single 5x7 character at (x, y).
+  *
+@@ -179,6 +195,8 @@ void display_draw_char(uint16_t x, uint16_t y, char ch, uint16_t fg, uint16_t bg
+         ch = '?';
+ 
+     const uint8_t *glyph = font5x7[ch - 0x20];
++    fg = display_theme_color(fg);
++    bg = display_theme_color(bg);
+ 
+     lcd_set_window(x, y, x + DISPLAY_FONT_W - 1, y + DISPLAY_FONT_H - 1);
+     lcd_gram_write();
+diff --git a/src/app/menu.c b/src/app/menu.c
+index 0ea3d26..ae3c91d 100644
+--- a/src/app/menu.c
++++ b/src/app/menu.c
+@@ -211,6 +211,8 @@ static void    set_vox_delay(uint8_t v) {
+ static uint8_t get_scan_add(void)      { return 0; }
+ static void    set_scan_add(uint8_t v) { (void)v; }
+ 
++static uint8_t get_theme(void) { return settings_get()->night_green == 1; }
++static void set_theme(uint8_t v) { settings_set_u8(offsetof(settings_t, night_green), v); }
+ static uint8_t get_backlight(void) { return settings_get()->backlight; }
+ static void    set_backlight(uint8_t v) {
+     settings_set_u8(offsetof(settings_t, backlight), v);
+@@ -386,6 +388,7 @@ static const menu_item_desc_t menu_items[MENU_ITEM_COUNT] = {
+     [MENU_BREATH_LED]     = { "Breath LED",   0,   1, get_breath_led,    set_breath_led   },
+     [MENU_NOAA_ALARM]     = { "NOAA Alert",   0,   1, get_noaa_alarm,    set_noaa_alarm   },
+     [MENU_BACKLIGHT]      = { "Backlight",    0,   2, get_backlight,     set_backlight    },
++    [MENU_THEME]          = { "Theme",        0,   1, get_theme,         set_theme        },
+     [MENU_AUTO_POWER_OFF] = { "Auto PwrOff",  0,   3, get_auto_pwr_off,  set_auto_pwr_off },
+     [MENU_FACTORY_RESET]  = { "Reset All",    0,   1, get_factory_reset, set_factory_reset },
+     [MENU_ABOUT_VERSION]  = { "Version",      0,   0, get_about_version, set_about_version },
+@@ -445,7 +448,7 @@ static const menu_item_t cat_user_key[] = {
+ static const menu_item_t cat_setting[] = {
+     MENU_BEEP, MENU_VOICE_PROMPT, MENU_KEY_LOCK, MENU_MENU_TIMEOUT,
+     MENU_POWER_MSG, MENU_BREATH_LED, MENU_NOAA_ALARM,
+-    MENU_BACKLIGHT, MENU_AUTO_POWER_OFF
++    MENU_BACKLIGHT, MENU_AUTO_POWER_OFF, MENU_THEME
+ };
+ 
+ static const menu_item_t cat_reset[] = {
+@@ -476,7 +479,7 @@ static const menu_category_t categories[MENU_CATEGORY_COUNT] = {
+ #endif
+     { "Bluetooth",   cat_bluetooth, 1 },
+     { "Signaling",   cat_signaling, 2 },
+-    { "Setting",     cat_setting,   9 },
++    { "Setting",     cat_setting,   sizeof(cat_setting) / sizeof(cat_setting[0]) },
+     { "Reset",       cat_reset,     1 },
+     { "About",       cat_about,     1 },
+ };
+@@ -641,6 +644,8 @@ static const char *format_value(menu_item_t item, uint8_t val)
+         static const char * const sm[] = { "TO", "CO", "SE" };
+         return (val <= 2) ? sm[val] : "?";
+     }
++    case MENU_THEME:
++        return val == 1 ? "Night Shift Green" : "Original";
+     case MENU_BACKLIGHT: {
+         static const char * const bl[] = { "Off", "On", "Auto" };
+         return (val <= 2) ? bl[val] : "?";
+@@ -899,7 +904,8 @@ static void draw_list_view(void)
+         display_draw_text(MENU_X_PAD + 12, y, menu_items[mi].name, nc, COLOR_BLACK);
+         uint8_t val = menu_items[mi].get_val();
+         const char *vstr = format_value(mi, val);
+-        display_printf(LCD_WIDTH - 70, y, vc, COLOR_BLACK, "%s", vstr);
++        uint16_t vx = mi == MENU_THEME ? LCD_WIDTH - 10 - 6 * strlen(vstr) : LCD_WIDTH - 70;
++        display_printf(vx, y, vc, COLOR_BLACK, "%s", vstr);
+     }
+     if (list_scroll > 0)
+         display_draw_text(LCD_WIDTH - 16, LIST_Y_START - 10, "^", COLOR_DKGRAY, COLOR_BLACK);
+diff --git a/src/drivers/lcd.c b/src/drivers/lcd.c
+index 1fd5928..7071257 100644
+--- a/src/drivers/lcd.c
++++ b/src/drivers/lcd.c
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include "drivers/lcd.h"
++#include "app/display.h"
+ #ifdef DV_APP
+ #include "app/digital_radio.h"
+ #endif
+@@ -153,6 +154,7 @@ void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t colo
+     lcd_gram_write();
+ 
+     uint32_t total = (uint32_t)w * h;
++    color = display_theme_color(color);
+     uint8_t hi = color >> 8;
+     uint8_t lo = color & 0xFF;
+ 
+@@ -281,6 +283,8 @@ void lcd_draw_glyph(uint16_t x, uint16_t y, char ch, uint8_t scale,
+ 
+     if (ch < 0x20 || ch > 0x7E) ch = ' ';
+     const uint8_t *glyph = &font8x8[(ch - 0x20) * 8];
++    fg = display_theme_color(fg);
++    bg = display_theme_color(bg);
+ 
+     lcd_set_window(x, y, x + side - 1, y + side - 1);
+     lcd_gram_write();
+diff --git a/tools/test_display.py b/tools/test_display.py
+index b72516c..e681405 100644
+--- a/tools/test_display.py
++++ b/tools/test_display.py
+@@ -90,6 +90,32 @@ def test(elf):
+     check_text(232, 312, "F", 1, 1, 0)
+     fw.call("font_draw_string", 2, 232, 313, address, 1, 0)
+     assert not commands
++    # Exercise the actual menu, including cancellation and a saved setting.
++    from test_controls import intercept
++    saved = []
++    intercept(fw, "wl_write", lambda sector, data, *_: saved.append(bytes(fw.cpu.mem_read(data, 128))) or 0)
++    fw.call("menu_open")
++    for _ in range(9):
++        fw.call("menu_handle_encoder", 1)
++    fw.call("menu_handle_key", 11)  # Setting
++    for _ in range(9):
++        fw.call("menu_handle_encoder", 1)
++    for confirm in (15, 11):
++        fw.call("menu_handle_key", 11)  # Theme
++        fw.call("menu_handle_encoder", 1)
++        fw.call("menu_handle_key", confirm)
++        if confirm == 15:
++            assert not saved and fw.call("display_theme_color", 0xffff) == 0xffff
++    assert len(saved) == 1 and saved[0][61] == 1
++    fw.call("font_draw_string", 2, 4, 6, address, 0xffff, 0)
++    check_text(4, 6, "FM", 1, 42 << 5, 0)
++    fw.call("display_draw_char", 8, 8, ord("F"), 0x07ff, 0)
++    assert set(struct.unpack(">35H", commands[-1][1])) == {0, 42 << 5}
++    fw.call("menu_handle_key", 11)
++    fw.call("menu_handle_encoder", -1)
++    fw.call("menu_handle_key", 11)
++    assert saved[-1][61] == 0 and fw.call("display_theme_color", 0xffff) == 0xffff
++    print("Night Shift Green selection, cancellation, storage, both fonts and restore passed")
+     print("Both VFO readouts, decimal points, UI text and screen edges passed on the ARM LCD bus")
+ 
+ 

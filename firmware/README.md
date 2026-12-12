@@ -4,6 +4,12 @@ This image is for the **Radtel RT-950 Pro**. It works with the
 [main Web CPS](https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/)
 and implements normal PTT transmission with persistent digital settings.
 
+## Display theme
+
+Choose **Setting → Theme → Night Shift Green** and press **OK** to save.
+The menu, frequency readouts and status indicators use shades of green on black.
+Choose **Original** to restore the standard colors. **Back** cancels an edit.
+
 ## Included modes
 
 | Mode | RX | TX scope |
@@ -71,7 +77,7 @@ Physical flashing and RF operation on this hardware remain unverified.
 SHA-256 for `rt950-pro-digital-experimental.btf`
 
 ```text
-c484b3492b08d870597f3ddbfe3aee92df5310762843740523abd51750dd432b
+4cc16b447b7d5beb8b5567d8dba1ee91aa6e77529b058cbb2f36a13f476cf65a
 ```
 
 ## Corresponding source
@@ -79,8 +85,9 @@ c484b3492b08d870597f3ddbfe3aee92df5310762843740523abd51750dd432b
 The firmware is distributed under GPL-3.0. Check out
 [Hertzz58/Radtel-RT950-Pro-Firmware at 6c4d419](https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware/tree/6c4d419b71eba8e227d9c0de322a51bbb1b755fc)
 and apply [rt950-digital-source.patch](rt950-digital-source.patch),
-[talkaround-key-vfo-home.patch](talkaround-key-vfo-home.patch) and
-[battery-poll.patch](battery-poll.patch) in that order.
+[talkaround-key-vfo-home.patch](talkaround-key-vfo-home.patch),
+[battery-poll.patch](battery-poll.patch) and
+[night-shift-green.patch](night-shift-green.patch) in that order.
 The resulting `docs/digital-voice.md` gives the exact dependency revisions;
 `docs/rt950-web-cps.md` documents the native codeplug and transport ABI.
 The supplied image was built with Arm GNU Toolchain 14.3.Rel1.
@@ -96,8 +103,7 @@ python tools/test_wide_voice_tx.py build/digital-firmware/rt950-custom.elf
 make btf BUILD_DIR=build/digital-firmware DV_APP=1 DV_SPEAKER=1 DV_DMR_TX=1 DV_M17_RF=1
 ```
 
-Use the build's default BTF key. Pad the resulting BTF to a multiple of
-1024 bytes with byte `0xff` before comparing the hash above.
+Use the build's default BTF key and compare the unpadded BTF to the hash above.
 
 ## Display compatibility
 
