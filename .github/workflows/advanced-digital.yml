@@ -1,0 +1,28 @@
+name: RT950 advanced digital host checks
+on:
+  push:
+    branches: ["experimental/advanced-digital"]
+    paths:
+      - "experimental/advanced-digital/**"
+      - ".github/workflows/advanced-digital.yml"
+  pull_request:
+    paths:
+      - "experimental/advanced-digital/**"
+      - ".github/workflows/advanced-digital.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned RadioFoundry protocol source
+        run: |
+          git clone https://github.com/RadioFoundry/RadioFoundry.git "$RUNNER_TEMP/radiofoundry"
+          git -C "$RUNNER_TEMP/radiofoundry" checkout f1f677586a39272b1f1d163c81666c3eb99ceee0
+      - name: Build and run experimental protocol tests
+        run: make -C experimental/advanced-digital RF="$RUNNER_TEMP/radiofoundry" test
