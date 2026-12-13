@@ -19,10 +19,17 @@ static void voice(void *ctx, rt950_adv_codec_t codec, const uint8_t *frame, uint
 static void end(void *ctx) { (void)ctx; ended++; }
 static const rt950_adv_sink_t sink = { .voice = voice, .end = end };
 
+/* The softmodem checks a complete baseband tap descriptor even though
+ * this test pulls PCM directly, without invoking any hardware callback. */
+static bool tap_start(void) { return true; }
+static uint16_t tap_write(const int16_t *b, uint16_t n) { (void)b; return n; }
+static void tap_stop(void) { }
+
 static void nxdn_loop(bool wide, uint16_t wanted)
 {
     hal_baseband_t bb = { .tx_rate_hz = 24000, .tx_hi_hz = 3000,
-                          .tx_counts_per_khz = 1000 };
+                          .tx_counts_per_khz = 1000, .tx_start = tap_start,
+                          .tx_write = tap_write, .tx_stop = tap_stop };
     heard = ended = 0;
     assert(rt950_nx_tx_open(&tx, wide, 7, 123, 456, false, &bb));
     assert(tx.modem.sps == (wide ? 5 : 10));
