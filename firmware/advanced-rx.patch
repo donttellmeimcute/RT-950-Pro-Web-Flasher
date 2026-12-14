@@ -1,0 +1,686 @@
+diff --git a/Makefile b/Makefile
+index f1befc4..512c9e0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -136,6 +136,26 @@ endif
+ ifeq ($(DV_APP),1)
+ DV_MODEM = 1
+ CFLAGS += -DDV_APP
++# Use one coherent copy of P25/FEC in the application. Standalone modem
++# tests still use the original, smaller subset in third_party/radiofoundry.
++ADV = third_party/rt950-advanced
++RF = third_party/advanced-rf
++P25 = $(RF)/core
++P25_SRCS += $(addprefix $(P25)/,air/air_framer.c air/air_softmodem.c \
++    nxdn/nxdn_frame.c nxdn/nxdn_rx.c nxdn/nxdn_call.c \
++    p25/p25_rx.c p25/p25_call.c p25/p25_tsbk.c p25/p25_follow.c \
++    dmr/trunk/t3_pdu.c dmr/trunk/t3_sys.c dmr/trunk/t3_plan.c dmr/trunk/t3_ms.c \
++    dmr/call/dmr_lc.c dmr/fec/dmrCach.c dmr/fec/dmrFec.c dmr/fec/dmrSoftComb.c \
++    dmr/ambe/ambeFec.c) $(wildcard $(P25)/p25/p25p2*.c)
++CFLAGS += -I$(ADV) -I$(RF)/hal -I$(RF)/drivers -DCONFIG_AIR=1 -DCONFIG_DMR=1 \
++    -DCONFIG_DMR_TRUNK=1 -DCONFIG_DMR_TRUNK_TX=0 -DCONFIG_NXDN=1 \
++    -DCONFIG_NXDN_SCRAMBLER=0 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 \
++    -DCONFIG_P25_PHASE2=1 -DAIR_SOFTMODEM_NXDN_RX=1
++OBJS += $(BUILD_DIR)/advanced/advanced_digital.o $(BUILD_DIR)/advanced/board_rx.o
++$(BUILD_DIR)/advanced/%.o: $(ADV)/%.c Makefile $(DEBUG_MODE_FILE)
++	@mkdir -p $(dir $@)
++	@$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
++$(BUILD_DIR)/p25-air/%.o: CFLAGS += -Wno-shadow -Wno-unused-parameter
+ OBJS += $(BUILD_DIR)/app/rt950_config.o $(BUILD_DIR)/app/rt950_cps.o $(BUILD_DIR)/drivers/config_flash.o
+ endif
+ ifeq ($(DV_MODEM),1)
+diff --git a/include/app/digital_rx.h b/include/app/digital_rx.h
+index 3e545d3..0c9e04a 100644
+--- a/include/app/digital_rx.h
++++ b/include/app/digital_rx.h
+@@ -38,6 +38,13 @@ typedef struct {
+     uint8_t dstar_misses;
+     dv_mode_t mode;
+     dv_output_t output;
++#ifdef DV_APP
++    void (*cach)(uint32_t word);
++    void (*data)(uint8_t slot, uint8_t type, uint8_t cc, const uint8_t *burst);
++    uint32_t data_due;
++    uint8_t data_type;
++    bool data_pending;
++#endif
+     bool searching_peak, collecting, linked, dmr_color_valid, dmr_first_pending;
+ } dv_rx_t;
+ 
+diff --git a/include/app/radio.h b/include/app/radio.h
+index 6b260ea..bf5a158 100644
+--- a/include/app/radio.h
++++ b/include/app/radio.h
+@@ -29,11 +29,15 @@ typedef enum {
+     RADIO_MOD_YSF,
+     RADIO_MOD_DSTAR,
+     RADIO_MOD_YSF_VW,
++    RADIO_MOD_NXDN48,
++    RADIO_MOD_NXDN96,
++    RADIO_MOD_P25_TRUNK,
++    RADIO_MOD_DMR_T3,
+ #endif
+ } radio_mod_t;
+ 
+ #ifdef DV_APP
+-#define RADIO_MOD_MAX RADIO_MOD_YSF_VW
++#define RADIO_MOD_MAX RADIO_MOD_DMR_T3
+ static inline bool radio_mod_is_digital(uint8_t mode)
+ {
+     return mode >= RADIO_MOD_M17 && mode <= RADIO_MOD_MAX;
+diff --git a/include/app/rt950_config.h b/include/app/rt950_config.h
+index 24b1eb3..3d13635 100644
+--- a/include/app/rt950_config.h
++++ b/include/app/rt950_config.h
+@@ -52,12 +52,14 @@ typedef struct __attribute__((packed)) {
+     int16_t gain;
+     char source_call[10], destination_call[10], name[16], destination_name[16];
+     uint16_t contact_number;
+-    uint8_t rx_dg_id, reserved91[5];
++    uint8_t rx_dg_id, ran, reserved92[4];
+     uint8_t contact_flags, contact_slot;
+     uint16_t reserved98;
+     uint32_t contact_id;
+     char contact_name[16];
+-    uint8_t reserved120[8];
++    uint32_t t3_base_hz;
++    uint16_t t3_first;
++    uint8_t t3_spacing, reserved127;
+ } rt950_channel_config_t;
+ 
+ typedef struct __attribute__((packed)) {
+diff --git a/src/app/channel.c b/src/app/channel.c
+index 7f4619e..bd9c4cc 100644
+--- a/src/app/channel.c
++++ b/src/app/channel.c
+@@ -216,6 +216,16 @@ int channel_save(uint16_t ch_num, const channel_t *ch)
+         c.flags = RT950_CH_VALID | (ch->tx_enabled ? 0 : RT950_CH_RX_ONLY) |
+                   (ch->scan_add ? RT950_CH_SCAN : 0) | (ch->busy_lockout ? RT950_CH_BUSY : 0) |
+                   (c.flags & RT950_CH_PRIVATE);
++        if (ch->modulation >= RADIO_MOD_NXDN48) {
++            c.flags = (c.flags | RT950_CH_RX_ONLY) & ~RT950_CH_PRIVATE;
++            if (ch->modulation != c.mode) {
++                c.destination_id = 0;
++                c.contact_number = 0;
++                c.ran = 0;
++                c.rx_nac = 0xffff;
++                c.t3_base_hz = 0;
++            }
++        }
+         c.mode = ch->modulation;
+         c.rx_hz = ch->rx_freq_hz;
+         c.tx_hz = ch->tx_freq_hz;
+diff --git a/src/app/cps.c b/src/app/cps.c
+index a526932..c10c812 100644
+--- a/src/app/cps.c
++++ b/src/app/cps.c
+@@ -21,7 +21,12 @@
+ #include "app/cps.h"
+ #ifdef DV_APP
+ #include "app/rt950_cps.h"
+-void cps_init(void) { rt950_cps_init(); }
++#include "drivers/uart.h"
++void cps_init(void)
++{
++    rt950_cps_init();
++    uart_acc_init();
++}
+ int cps_is_active(void) { return rt950_cps_active(); }
+ int cps_poll(void) { return rt950_cps_poll(); }
+ #else
+diff --git a/src/app/digital_radio.c b/src/app/digital_radio.c
+index 19da98c..8fcd439 100644
+--- a/src/app/digital_radio.c
++++ b/src/app/digital_radio.c
+@@ -14,6 +14,7 @@
+ #include "app/audio.h"
+ #include "app/cps.h"
+ #include "app/digital_radio.h"
++#include "board_rx.h"
+ #include "app/fm_radio.h"
+ #include "app/menu.h"
+ #include "app/radio.h"
+@@ -57,6 +58,14 @@ static uint32_t received_at;
+ static uint32_t repeater_requested_at;
+ static bool repeater_pending, repeater_waking, repeater_wake_sent;
+ static const char *dv_status;
++static bool settling;
++static uint32_t settled_at;
++static board_tune_t pending_tune;
++
++static bool advanced(void)
++{
++    return owner_mod >= RADIO_MOD_NXDN48 && owner_mod <= RADIO_MOD_DMR_T3;
++}
+ #endif
+ 
+ extern void delay_ms(uint32_t ms);
+@@ -224,6 +233,16 @@ static void output(dv_event_t event, const uint8_t *data, size_t length)
+ {
+ #ifdef DV_SPEAKER
+ #ifdef DV_APP
++    if (advanced()) {
++        if (owner_mod == RADIO_MOD_DMR_T3 && event != DV_END &&
++            (event != DV_VOICE || !rx.dmr_color_valid ||
++             !board_rx_t3_voice(rx.dmr_wanted_slot, rx.dmr_color, get_tick())))
++            return;
++        received_frame = event != DV_END;
++        received_at = get_tick();
++        voice_enqueue(event, data, length);
++        return;
++    }
+     received_frame = event != DV_END;
+     received_at = get_tick();
+     if (!console_output && config_ready) {
+@@ -610,6 +629,10 @@ static void ptt_poll(void)
+     bool pressed = down && !ptt_was_down;
+     ptt_was_down = down;
+ #ifdef DV_APP
++    if (advanced()) {
++        repeater_pending = false;
++        return; /* Monitor modes never inherit the underlying codec's PTT. */
++    }
+     if (!down)
+         repeater_pending = false;
+ #endif
+@@ -871,7 +894,10 @@ static void process_adc(void)
+ #ifdef DV_APP
+         rx_adc_ready = false;
+         received_frame = false;
+-        select_dmr_slot();
++        if (advanced())
++            config_dirty = true; /* discard partial frames after DMA overrun */
++        else
++            select_dmr_slot();
+ #endif
+ #ifdef DV_SPEAKER
+         voice_flush();
+@@ -891,6 +917,13 @@ static void process_adc(void)
+     int16_t block[DV_ADC_BLOCK];
+     for (unsigned i = 0; i < DV_ADC_BLOCK; ++i)
+         block[i] = (int16_t)digital_adc_buffer[base + i] - 2048;
++#ifdef DV_APP
++    if (advanced()) {
++        board_rx_samples(block, get_tick());
++        if (owner_mod != RADIO_MOD_DMR_T3)
++            return;
++    }
++#endif
+     for (unsigned i = 0; i < DV_ADC_BLOCK; ++i)
+         dv_rx_sample(&rx, block[i]);
+ #ifdef DV_APP
+@@ -1036,7 +1069,7 @@ bool digital_radio_has_signal(void)
+ 
+ uint8_t digital_radio_rx_chip(void)
+ {
+-    return owner_hz < 400000000u ? BK4829_CHIP0 : BK4829_CHIP1;
++    return rx_hz < 400000000u ? BK4829_CHIP0 : BK4829_CHIP1;
+ }
+ 
+ const char *digital_radio_status(void)
+@@ -1075,6 +1108,8 @@ static void restore_pins(GPIO_TypeDef *port, uint16_t value, uint16_t mask)
+ 
+ static void stop_digital_audio(void)
+ {
++    board_rx_stop();
++    settling = false;
+     digital_tx_abort();
+     transmitting = false;
+     if (running)
+@@ -1112,9 +1147,56 @@ void digital_radio_shutdown(void)
+         stop_digital_audio();
+ }
+ 
++/* Program the PLL from the radio task, outside decoder callbacks. Start a
++ * fresh DMA buffer only after settling, including same-carrier slot changes. */
++static void advanced_poll(void)
++{
++    uint32_t now = get_tick();
++    if (settling) {
++        if ((int32_t)(now - settled_at) < 0)
++            return;
++        settling = false;
++        if (!board_rx_settled(rx_hz, now)) {
++            dv_status = "DV sync error";
++            board_rx_stop();
++            return;
++        }
++        dv_rx_init(&rx, pending_tune.codec, false, output);
++        if (owner_mod == RADIO_MOD_DMR_T3) {
++            dv_dmr_select_slot(&rx, pending_tune.slot);
++            rx.cach = board_rx_cach;
++            rx.data = board_rx_data;
++        }
++        voice_ready = dv_voice_start(rx.mode);
++        running = voice_ready && adc_capture_start(2, DV_SAMPLE_RATE, digital_adc_buffer, 2 * DV_ADC_BLOCK);
++        dv_status = running ? pending_tune.label : "Digital ADC fault";
++        if (!running)
++            board_rx_stop();
++    } else if (board_rx_request(now, &pending_tune)) {
++        if (running)
++            adc_capture_stop();
++        running = received_frame = rx_adc_ready = false;
++        voice_flush();
++        if (!digital_frequency(pending_tune.hz)) {
++            /* Never tune an untrusted grant outside the digital RF window. */
++            board_rx_stop();
++            dv_status = "DV outside band";
++            config_dirty = digital_frequency(owner_hz);
++            return;
++        }
++        rx_hz = pending_tune.hz;
++        tune(rx_hz);
++        settled_at = get_tick() + 20u;
++        settling = true;
++        dv_status = "DV tuning";
++    }
++}
++
+ void digital_radio_service_rx(void)
+ {
+     if (owns_hardware && !transmitting) {
++        if (advanced())
++            advanced_poll();
+         process_adc();
+         voice_poll();
+     }
+@@ -1158,9 +1240,21 @@ void digital_radio_poll(void)
+         if (!console_output)
+             load_codeplug_settings();
+         ptt_was_down = true;
+-        static const dv_mode_t modes[] = {DV_M17, DV_DMR, DV_DMR, DV_P25, DV_YSF, DV_DSTAR, DV_YSF_VW};
+-        dv_mode_t mode = modes[owner_mod - RADIO_MOD_M17];
+-        rx_start(mode, owner_mod == RADIO_MOD_DMR_INV, owner_hz, console_output);
++        board_rx_stop();
++        settling = false;
++        if (advanced()) {
++            if (running)
++                adc_capture_stop();
++            running = received_frame = rx_adc_ready = false;
++            voice_flush();
++            if (!board_rx_start(owner_mod, owner_hz,
++                                !console_output && config_ready ? &digital_config : NULL, output, get_tick()))
++                dv_status = "DV setup error";
++        } else {
++            static const dv_mode_t modes[] = {DV_M17, DV_DMR, DV_DMR, DV_P25, DV_YSF, DV_DSTAR, DV_YSF_VW};
++            dv_mode_t mode = modes[owner_mod - RADIO_MOD_M17];
++            rx_start(mode, owner_mod == RADIO_MOD_DMR_INV, owner_hz, console_output);
++        }
+     }
+     digital_radio_service_rx();
+     if (menu_get_state() == MENU_STATE_CLOSED && !zone_browser_is_active())
+diff --git a/src/app/digital_rx.c b/src/app/digital_rx.c
+index a7f6ef5..6327a1b 100644
+--- a/src/app/digital_rx.c
++++ b/src/app/digital_rx.c
+@@ -471,13 +471,18 @@ static void dmr_clock_poll(dv_rx_t *rx)
+     float gain = synchronized ? clock->peak_gain : clock->gain;
+     float offset = synchronized ? clock->peak_offset : clock->offset;
+     uint32_t first = marker - DMR_SYNC_END * SPS;
+-    int tact = dmr_tact(dmr_field(rx, first - 12 * SPS, 12, gain, offset));
++    uint32_t cach = dmr_field(rx, first - 12 * SPS, 12, gain, offset);
++    int tact = dmr_tact(cach);
+     unsigned slot = tact >= 0 ? ((unsigned)tact >> 2) & 1u : 2;
+     if (slot > 1 || (clock->streak && slot == clock->slot)) {
+         /* A damaged or out-of-sequence CACH invalidates any grant. Start again at a BS sync. */
+         memset(clock, 0, sizeof(*clock));
+         return;
+     }
++#ifdef DV_APP
++    if (rx->cach)
++        rx->cach(cach);
++#endif
+     clock->gain = gain;
+     clock->offset = offset;
+     clock->marker = marker;
+@@ -495,8 +500,18 @@ static void dmr_clock_poll(dv_rx_t *rx)
+     if (synchronized && clock->peak_data) {
+         int type = dmr_slot_type((dmr_field(rx, first + 49 * SPS, 5, gain, offset) << 10) |
+                                  dmr_field(rx, first + 78 * SPS, 5, gain, offset));
+-        if (type >= 0)
++        if (type >= 0) {
+             color = type >> 4;
++#ifdef DV_APP
++            /* The slot type is available before the second BPTC half.
++             * Sample the complete burst only once its last symbol arrives. */
++            if (rx->data) {
++                rx->data_type = type;
++                rx->data_pending = true;
++                rx->data_due = first + (DMR_BURST - 1u) * SPS;
++            }
++#endif
++        }
+     } else if (!synchronized) {
+         int emb = dmr_embedded((uint16_t)((dmr_field(rx, first + 54 * SPS, 4, gain, offset) << 8) |
+                                          dmr_field(rx, first + 74 * SPS, 4, gain, offset)));
+@@ -620,6 +635,17 @@ void dv_rx_sample(dv_rx_t *rx, int16_t sample)
+     }
+     if (rx->mode == DV_DMR && rx->filled >= 41 + 89 * SPS)
+         dmr_clock_poll(rx);
++#ifdef DV_APP
++    if (rx->data_pending && rx->time == rx->data_due) {
++        const dv_dmr_clock_t *c = &rx->dmr_clock;
++        uint32_t first = rx->time - (DMR_BURST - 1u) * SPS;
++        uint8_t burst[DMR_BURST / 4];
++        rx->data_pending = false;
++        for (unsigned i = 0; i < sizeof burst; ++i)
++            burst[i] = dmr_field(rx, first + 4 * i * SPS, 4, c->gain, c->offset);
++        rx->data(c->slot + 1, rx->data_type & 15, rx->data_type >> 4, burst);
++    }
++#endif
+     if (rx->collecting) {
+         if (rx->time == rx->frame_end) {
+             if (rx->mode == DV_M17)
+diff --git a/src/app/display.c b/src/app/display.c
+index de15747..b7ed866 100644
+--- a/src/app/display.c
++++ b/src/app/display.c
+@@ -469,7 +469,7 @@ extern const uint16_t ctcss_tone_table[];
+ 
+ static const char *mod_names[] = { "FM", "AM", "USB", "LSB"
+ #ifdef DV_APP
+-    , "M17", "DMR", "DMR Inv", "P25", "YSF DN", "D-STAR", "YSF VW"
++    , "M17", "DMR", "DMR Inv", "P25", "YSF DN", "D-STAR", "YSF VW", "NXDN48", "NXDN96", "P25T", "DMR T3"
+ #endif
+ };
+ 
+diff --git a/src/app/menu.c b/src/app/menu.c
+index ae3c91d..3b061b9 100644
+--- a/src/app/menu.c
++++ b/src/app/menu.c
+@@ -539,7 +539,7 @@ static const char *format_value(menu_item_t item, uint8_t val)
+     case MENU_MODULATION: {
+         static const char * const mod[] = { "FM", "AM", "USB", "LSB"
+ #ifdef DV_APP
+-            , "M17", "DMR", "DMR Inv", "P25", "YSF DN", "D-STAR", "YSF VW"
++            , "M17", "DMR", "DMR Inv", "P25", "YSF DN", "D-STAR", "YSF VW", "NXDN48", "NXDN96", "P25T", "DMR T3"
+ #endif
+         };
+         return (val <= RADIO_MOD_MAX) ? mod[val] : "?";
+diff --git a/src/app/rt950_config.c b/src/app/rt950_config.c
+index f349fa6..d3cb0a2 100644
+--- a/src/app/rt950_config.c
++++ b/src/app/rt950_config.c
+@@ -133,7 +133,7 @@ static bool channel_valid(const rt950_channel_config_t *c, bool vfo)
+ {
+     if ((c->flags & ~31u) || (vfo && !(c->flags & RT950_CH_VALID))) return false;
+     if (!(c->flags & RT950_CH_VALID)) return true;
+-    if (c->mode > 10 || c->power > 2 || c->bandwidth > 1 || c->squelch > 9 ||
++    if (c->mode > 14 || c->power > 2 || c->bandwidth > 1 || c->squelch > 9 ||
+         c->color_code > 15 || c->slot < 1 || c->slot > 2 || c->dg_id > 99 || c->rx_dg_id > 99 || c->can > 15 ||
+         c->source_id > 0xffffff || c->destination_id > 0xffffff ||
+         c->tx_nac > 0xfff || (c->rx_nac != 0xffff && c->rx_nac > 0xfff) ||
+@@ -145,6 +145,14 @@ static bool channel_valid(const rt950_channel_config_t *c, bool vfo)
+         !text_ok(c->name, 16) || !text_ok(c->destination_name, 16) ||
+         !text_ok(c->source_call, 10) || !text_ok(c->destination_call, 10)) return false;
+     if (!rx_band(c->rx_hz) || (c->mode >= 4 && !rf_band(c->rx_hz))) return false;
++    if (c->mode >= 11) {
++        if (!(c->flags & RT950_CH_RX_ONLY) || (c->flags & RT950_CH_PRIVATE)) return false;
++        if (c->mode <= 13 && c->destination_id > 0xffffu) return false;
++        if (c->mode <= 12 && c->ran > 63) return false;
++        if (c->mode == 14 && c->t3_base_hz &&
++            (!rf_band(c->t3_base_hz) || c->t3_base_hz % 10 ||
++             !c->t3_first || c->t3_first > 4094 || c->t3_spacing > 7)) return false;
++    }
+     /* The existing VFO driver has one shared DCS code and polarity. */
+     if (c->mode == 0 && (c->rx_dcs != c->tx_dcs ||
+         (c->rx_dcs != 0xff && (c->dcs_polarity & 1) != ((c->dcs_polarity >> 1) & 1)))) return false;
+diff --git a/src/app/rt950_cps.c b/src/app/rt950_cps.c
+index 170a0d2..c93ab9e 100644
+--- a/src/app/rt950_cps.c
++++ b/src/app/rt950_cps.c
+@@ -79,7 +79,7 @@ uint16_t rt950_cps_request(uint8_t command, const uint8_t *p, uint16_t n, uint8_
+     if (command == 0x01) return 1;
+     if (command == 0x02) {
+         static const char version[] = "board=RT950\nfirmware=rt950-digital\ngit=cps-v1\n"
+-            "features=RT950_CPS,FM,AM_RX,DMR,M17,P25,YSF,DSTAR\ndisplay=240x320\ncodec=software\n";
++            "features=RT950_CPS,FM,AM_RX,DMR,M17,P25,YSF,DSTAR,RT950_ADV_RX\ndisplay=240x320\ncodec=software\n";
+         memcpy(reply + 1, version, sizeof(version) - 1);
+         return sizeof(version);
+     }
+diff --git a/src/drivers/m17_tx_hw.c b/src/drivers/m17_tx_hw.c
+index 9e32fe4..61248ee 100644
+--- a/src/drivers/m17_tx_hw.c
++++ b/src/drivers/m17_tx_hw.c
+@@ -1,4 +1,7 @@
+ #include "drivers/m17_tx_hw.h"
++#ifdef DV_APP
++#include "board_rx.h"
++#endif
+ #include "app/digital_voice.h"
+ #include "app/ysf_dstar.h"
+ #include "air/air_syms.h"
+@@ -25,7 +28,20 @@ enum { SEND_VOICE, SEND_EOT, SEND_TAIL, WAIT_EOT, WAIT_TAIL };
+ static union {
+     uint16_t m17[2 * M17_TX_BLOCK];
+     uint32_t dmr[2 * DMR_TX_BLOCK];
++#ifdef DV_APP
++    board_rx_workspace_t passive;
++#endif
+ } output_blocks;
++
++#ifdef DV_APP
++/* The monitor is exclusively RX. The radio task stops TX before entering
++ * and closes the monitor before the next transmission. Keep Codec 2's heap
++ * and the 16 KiB interrupt/decoder stack intact on this 96 KiB target. */
++board_rx_workspace_t *board_rx_workspace(void)
++{
++    return &output_blocks.passive;
++}
++#endif
+ #define modulation output_blocks.m17
+ static dmr_tx_t dmr;
+ static uint8_t dmr_voice[DMR_TX_VOICE];
+diff --git a/tools/test_cps_uart.py b/tools/test_cps_uart.py
+new file mode 100644
+index 0000000..0278fe8
+--- /dev/null
++++ b/tools/test_cps_uart.py
+@@ -0,0 +1,61 @@
++"""Verify the real RT-950 CPS UART entry, framing and monitor capability."""
++import argparse
++import binascii
++import struct
++from unicorn import UC_HOOK_MEM_WRITE
++from test_wide_voice_tx import Firmware
++
++UART = 0x40004C00
++
++
++def crc(data):
++    return struct.pack("<H", binascii.crc_hqx(data, 0xffff))
++
++
++def test(path):
++    fw = Firmware(path)
++    fw.call("cps_init")
++    assert fw.reg(0x08003000 + 68 * 4) == fw.symbols["UART4_IRQHandler"] | 1
++    assert fw.reg(0x4002101c) & (1 << 19)
++    assert fw.reg(UART + 8) == 521 and fw.reg(UART + 12) & 0x202c == 0x202c
++    assert fw.reg(0xe000e104) & (1 << 20)
++    reply = bytearray()
++
++    def tx(_cpu, _access, _addr, _size, value, _ctx):
++        reply.append(value & 255)
++
++    fw.cpu.hook_add(UC_HOOK_MEM_WRITE, tx, begin=UART+4, end=UART+4)
++
++    def feed(data):
++        fw.write(UART, 0xe0)
++        for value in data:
++            fw.write(UART + 4, value)
++            fw.call("UART4_IRQHandler")
++        fw.write(UART, 0xc0)
++        fw.call("task_cps", budget=40000000)
++
++    def request(cmd, payload):
++        reply.clear()
++        body = struct.pack("<BBH", cmd, 17, len(payload)) + payload
++        frame = b"\xa5\x5a" + body + crc(body)
++        feed(b"\0\xff" + frame[:4])
++        assert not reply
++        feed(frame[4:])
++        assert reply[:4] == bytes([165, 90, cmd | 128, 17])
++        assert len(reply) == 8 + int.from_bytes(reply[4:6], "little")
++        assert reply[6] == 0 and crc(reply[2:-2]) == reply[-2:]
++        return bytes(reply[7:-2])
++
++    assert b"RT950_ADV_RX" in request(2, b"")
++    assert len(request(0x30, b"\0")) == 24
++    page = request(0x30, struct.pack("<BIH", 1, 0, 512))
++    assert len(page) == 516 and page[4:12] == b"RT95CP01"
++    assert fw.call("cps_is_active")
++    assert not request(0x30, b"\x06") and not fw.call("cps_is_active")
++    print("CPS UART4 IRQ, monitor capability, INFO, 512-byte read and CLOSE passed")
++
++
++if __name__ == "__main__":
++    cli = argparse.ArgumentParser()
++    cli.add_argument("elf")
++    test(cli.parse_args().elf)
+diff --git a/tools/test_digital_voice.py b/tools/test_digital_voice.py
+index 4660cdc..2b3ddf4 100644
+--- a/tools/test_digital_voice.py
++++ b/tools/test_digital_voice.py
+@@ -497,14 +497,20 @@ def test_native_codeplug_ptt(cpu, symbols, call, reg, write, status, radio):
+         image[start:start + 6] = b"N0CALL"
+     struct.pack_into("<H", image, 78, 0)  # A starts on memory channel 1.
+     template = bytes(image[126976:127104])
+-    for index, mode in enumerate((4, 5, 6, 7, 8, 9, 10, 10)):
++    for index, mode in enumerate((4, 5, 6, 7, 8, 9, 10, 10, 11, 12, 13, 13, 14)):
+         record = bytearray(template)
+-        record[0] = 3 if index == 7 else 1
++        record[0] = 3 if index >= 7 else 1
+         record[1] = mode
+         struct.pack_into("<III", record, 4, 145500000, 145500000, 0)
+         struct.pack_into("<I", record, 16, 9)
+         struct.pack_into("<H", record, 22, 0x293)
+         record[26], record[27], record[90] = 23, 3, 23
++        if mode >= 11:
++            record[24], record[91] = 1, 7
++            if mode == 13:
++                struct.pack_into("<I", record, 16, 100)
++            if mode == 14:
++                struct.pack_into("<IHB", record, 120, 438000000, 1, 3)
+         image[256 + index * 128:384 + index * 128] = record
+     metadata = b"RT95BNK1" + struct.pack("<IIII", 1, len(image), zlib.crc32(image), 0x52453935) + b"\xff" * 40
+     cpu.mem_write(0x080C0000, metadata + bytes(image))
+@@ -588,6 +594,86 @@ def test_native_codeplug_ptt(cpu, symbols, call, reg, write, status, radio):
+     print("Native codeplug boot, all digital RF PTT modes, RX-only, calibration, DG-ID/NAC and CPS interlock passed")
+ 
+ 
++    test_advanced_rx(cpu, symbols, call, reg, write, status, radio)
++
++
++def test_advanced_rx(cpu, symbols, call, reg, write, status, radio):
++    from dmr_waveform import rrc, unpack
++    import subprocess
++
++    tick = symbols["systick_ms"]
++    vectors = "third_party/rt950-advanced/test_vectors"
++    def samples_for(name):
++        data = subprocess.check_output([vectors, name])
++        if name.startswith("t3"):
++            bits = unpack(data)
++            impulses = [0] * (240 + len(bits) // 2 * 5)
++            for i, (a, b) in enumerate(zip(bits[::2], bits[1::2])):
++                impulses[122 + i * 5] = (1, 3, -1, -3)[2 * a + b]
++            taps = [rrc(i / 5) for i in range(-20, 21)]
++            pcm = [int(200 * sum(impulses[n-j] * v for j, v in enumerate(taps) if n >= j))
++                   for n in range(len(impulses))]
++        else:
++            pcm = list(struct.unpack("<%dh" % (len(data) // 2), data))
++        if name == "p1":
++            # Delayed discriminator copy at one symbol, not an I/Q capture.
++            pcm = [v + (int(0.32 * pcm[i-5]) if i >= 5 else 0) for i,v in enumerate(pcm)]
++        pcm += [0] * 960
++        return pcm
++
++    def blocks(name):
++        pcm = samples_for(name)
++        start = reg(tick)
++        for i in range(len(pcm) // 480):
++            write(tick, start + 20 * (i + 1))
++            samples = [max(0, min(4095, v + 2048)) for v in pcm[480*i:480*i+480]]
++            cpu.mem_write(symbols["digital_adc_buffer"] + (i % 2) * 960, struct.pack("<480H", *samples))
++            write(DMA1, 2 if i % 2 else 4)
++            call("task_radio", budget=5000000)
++            yield i
++
++    cases = (("nx48", b"NXDN48 RX"), ("nx96", b"NXDN96 RX"),
++             ("p1", b"P25 control RX"), ("p2", b"P25 control RX"), ("t3", b"T3 control RX"))
++    for index, (name, label) in enumerate(cases, 8):
++        assert call("vfo_select_channel", 0, index)
++        call("task_radio")
++        assert status() == b"DV tuning" and not reg(ADC1_CR2) & 256, (name, status())
++        write(tick, reg(tick) + 30)
++        call("task_radio")
++        assert status() == label and reg(ADC1_CR2) & 256, (name, status())
++        write(GPIOE + 8, 0)
++        call("task_radio")
++        assert not call("digital_radio_tx_active") and not reg(TIM7) & 1
++        write(GPIOE + 8, 8)
++        got_voice = False
++        for i in blocks(name):
++            got_voice |= bool(reg(symbols["voice_count"]) or reg(symbols["queued"]))
++            if status() == b"DV tuning":
++                assert i >= (22 if name == "t3" else 10), (name, "wrong group followed", i)
++                write(tick, reg(tick) + 30)
++                call("task_radio")
++                break
++        if name.startswith("nx"):
++            assert got_voice, name
++        else:
++            expected = {"p1": b"P25 P1 RX", "p2": b"P25 P2 S2 RX", "t3": b"T3 voice RX"}[name]
++            assert status() == expected, (name, status())
++            channel = radio[1, 0x38] | radio[1, 0x39] << 16
++            assert channel * 10 == (438012500 if name == "p2" else 438037500), channel
++            assert not got_voice and not call("digital_radio_tx_active")
++            assert any(reg(symbols["voice_count"]) for _ in blocks(name+"voice")), (name, "no payload", status())
++            write(tick, reg(tick) + 6000)
++            call("task_radio")
++            assert status() == b"DV tuning" and not reg(symbols["voice_count"]), (name, status())
++            write(tick, reg(tick) + 30)
++            call("task_radio")
++            assert status() == label and call("digital_radio_rx_chip") == 0, (name, status())
++        print("ARM DMA voice and RX-only checks passed", name)
++    assert call("vfo_select_channel", 0, 0)
++    call("task_radio")
++    assert status() == b"Digital RX" and reg(ADC1_CR2) & 256
++
++
+ def test_ysf_dstar_ptt(cpu, symbols, call, reg, write, status, mode):
+     ptt = 1 << 3
+     write(GPIOE + 8, 0)
+diff --git a/tools/test_rt950_cps.c b/tools/test_rt950_cps.c
+index 41a168e..83e622c 100644
+--- a/tools/test_rt950_cps.c
++++ b/tools/test_rt950_cps.c
+@@ -170,6 +170,27 @@ static void test_invalid_snapshots(void)
+ {
+     memcpy(before, snapshot, sizeof(snapshot));
+     rt950_channel_config_t *vfo = channel(RT950_CONFIG_CHANNELS);
++    for (unsigned mode = 11; mode <= 14; mode++) {
++        vfo->mode = mode;
++        vfo->flags = RT950_CH_VALID | RT950_CH_RX_ONLY;
++        vfo->destination_id = 9;
++        assert(rt950_config_valid(snapshot));
++        vfo->flags = RT950_CH_VALID;
++        assert(!rt950_config_valid(snapshot));
++        vfo->flags |= RT950_CH_RX_ONLY;
++        if (mode <= 12) {
++            vfo->ran = 64;
++            assert(!rt950_config_valid(snapshot));
++        } else if (mode == 14) {
++            vfo->t3_base_hz = 438000000;
++            vfo->t3_first = 1;
++            vfo->t3_spacing = 3;
++            assert(rt950_config_valid(snapshot));
++            vfo->t3_spacing = 8;
++            assert(!rt950_config_valid(snapshot));
++        }
++        memcpy(snapshot, before, sizeof(snapshot));
++    }
+     vfo->contact_number = 991; assert(!rt950_config_valid(snapshot));
+     memcpy(snapshot, before, sizeof(snapshot));
+     channel(0)->rx_hz = 1; assert(!rt950_config_valid(snapshot));

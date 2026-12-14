@@ -91,8 +91,7 @@ void rt950_nx_tx_end(rt950_nx_tx_t *t, const uint8_t silence[NXDN_EHR_BYTES]);
 uint16_t rt950_nx_tx_pull(rt950_nx_tx_t *t, int16_t *pcm, uint16_t capacity);
 
 /* Passive Tier III controller. Input is already FEC-decoded DMR signaling,
- * not raw discriminator audio. The existing RT-950 DMR demodulator needs
- * a CSBK/MBC + CACH/SLC extraction path before this can be used on air.
+ * extracted by the RT-950 DMR demodulator and board_rx.c.
  */
 typedef struct {
     t3_cfg_t cfg;

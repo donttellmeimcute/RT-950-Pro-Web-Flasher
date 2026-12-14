@@ -20,6 +20,9 @@ Choose **Original** to restore the standard colors. **Back** cancels an edit.
 | YSF DN | System Fusion V/D Mode 2 | Simplex AMBE+2, callsign and DG-ID |
 | YSF VW | System Fusion full-rate voice | Simplex IMBE, callsign and DG-ID |
 | D-STAR | DV voice | Simplex CQCQCQ / DIRECT |
+| NXDN48 / NXDN96 | Conventional clear EHR group voice, RAN and group filters | RX only |
+| P25T | Control channel, Phase 1 IMBE or Phase 2 AMBE voice on the granted slot | RX only |
+| DMR T3 | Tier III control channel, group grants and slotted voice | RX only |
 
 Digital RX/TX uses the active VFO on 136–174 or 400–480 MHz. Normal digital
 PTT uses the radio's factory **Low** power calibration and retains its
@@ -28,10 +31,33 @@ PA watchdog. Physical deviation, power, encoder timing and interoperability
 with other radios still require bench verification. Software tests do not
 establish over-the-air performance.
 
-P25 Phase 2, trunking, encryption, WIRES-X and D-STAR repeater routing are
-not implemented here. DMR RX is monitor-oriented: it selects color code and
+Trunked transmission, registration, affiliation, encryption, WIRES-X and D-STAR
+repeater routing are unavailable. Conventional DMR RX is monitor-oriented. It selects color code and
 slot but does not filter by talkgroup address. The other modes' TX is
 simplex; DMR supports separate RX/TX frequencies in the same band.
+
+## Receive-only modes
+
+Under **VFO & CH → Modulation**, use the encoder or arrows to select
+**NXDN48**, **NXDN96**, **P25T** or **DMR T3**, then press **OK**.
+For NXDN tune the voice frequency. For trunking tune a control channel.
+The display keeps the programmed frequency and shows the monitor state,
+including the granted Phase 2 slot. Trunked monitors return to control
+after voice loss. These modes do not key the PA.
+
+Use the [updated CPS](https://github.com/donttellmeimcute/dm32-web-cps-flasher/pull/42)
+to store a monitor in a channel or VFO. A locally changed modulation starts
+with open filters until the underlying record matches the new mode.
+Older editors cannot read records with mode IDs 11–14. Back up the codeplug
+before switching images. Older firmware may reject a bank containing new modes.
+
+- RX group 0 monitors all groups. NXDN RAN 0 accepts any RAN. EFR is unsupported.
+- P25T accepts an optional control NAC. The channel identifier and network
+  data come from the site. A short adaptive filter mitigates delayed copies
+  on the P25T discriminator path. This does not establish CQPSK simulcast reception.
+- Set the Tier III control color code. The monitor learns broadcast frequency
+  definitions. For a fixed plan, enter the first logical channel, its receive
+  frequency in Hz and the channel spacing. Unknown grants cannot be followed.
 
 ## Configure with the main CPS
 
@@ -74,10 +100,16 @@ calibration refusal, DG-ID/NAC filtering and the CPS/TX interlock. Separate
 VW/P25 tests cover very short PTT releases, terminators and DMA faults.
 Physical flashing and RF operation on this hardware remain unverified.
 
+The ARM tests feed synthetic 24 kHz samples through the ADC DMA handlers,
+exercise both NXDN rates, follow P25 FDMA and TDMA grants and a Tier III slot 2
+grant, and check voice queues, return to control and PTT inhibition. They also
+exercise accessory UART startup, IRQ framing, a native read and session close.
+These checks do not measure on-air timing, speech quality or hardware sensitivity.
+
 SHA-256 for `rt950-pro-digital-experimental.btf`
 
 ```text
-4cc16b447b7d5beb8b5567d8dba1ee91aa6e77529b058cbb2f36a13f476cf65a
+95da2e33d6ab05260e20b7e3da3842c1c80aefebbf76c6c8fc1b659bec14b25b
 ```
 
 ## Corresponding source
@@ -86,15 +118,25 @@ The firmware is distributed under GPL-3.0. Check out
 [Hertzz58/Radtel-RT950-Pro-Firmware at 6c4d419](https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware/tree/6c4d419b71eba8e227d9c0de322a51bbb1b755fc)
 and apply [rt950-digital-source.patch](rt950-digital-source.patch),
 [talkaround-key-vfo-home.patch](talkaround-key-vfo-home.patch),
-[battery-poll.patch](battery-poll.patch) and
-[night-shift-green.patch](night-shift-green.patch) in that order.
+[battery-poll.patch](battery-poll.patch),
+[night-shift-green.patch](night-shift-green.patch) and
+[advanced-rx.patch](advanced-rx.patch) in that order.
 The resulting `docs/digital-voice.md` gives the exact dependency revisions;
 `docs/rt950-web-cps.md` documents the native codeplug and transport ABI.
 The supplied image was built with Arm GNU Toolchain 14.3.Rel1.
 
 ```sh
+# Run in the patched firmware tree with the three codec dependencies installed.
+# Set FLASHER to the absolute path of this flasher checkout.
+git clone https://github.com/RadioFoundry/RadioFoundry.git third_party/advanced-rf
+git -C third_party/advanced-rf checkout f1f677586a39272b1f1d163c81666c3eb99ceee0
+git -C third_party/advanced-rf apply "$FLASHER/firmware/p25-echo.patch"
+mkdir -p third_party/rt950-advanced
+cp "$FLASHER"/experimental/advanced-digital/*.[ch] "$FLASHER"/experimental/advanced-digital/Makefile third_party/rt950-advanced/
+make -C third_party/rt950-advanced RF="$PWD/third_party/advanced-rf" test
 make digital-firmware
 make test-rt950-cps test-dmr-waveform
+python tools/test_cps_uart.py build/digital-firmware/rt950-custom.elf
 python tools/test_receiver.py build/digital-firmware/rt950-custom.elf
 python tools/test_controls.py build/digital-firmware/rt950-custom.elf
 python tools/test_display.py build/digital-firmware/rt950-custom.elf
@@ -102,6 +144,12 @@ python tools/test_digital_voice.py build/digital-firmware/rt950-custom.elf
 python tools/test_wide_voice_tx.py build/digital-firmware/rt950-custom.elf
 make btf BUILD_DIR=build/digital-firmware DV_APP=1 DV_SPEAKER=1 DV_DMR_TX=1 DV_M17_RF=1
 ```
+
+The advanced RF checkout supplies one consistent set of air, FEC and P25
+modules for the ARM application. The original subset remains in place for
+standalone builds. The echo patch adapts the DM32 integration's sync-trained
+filter to this pinned RadioFoundry revision. Host tests use Python with
+`unicorn` and `pyelftools` for Cortex-M4 emulation.
 
 Use the build's default BTF key and compare the unpadded BTF to the hash above.
 
