@@ -60,6 +60,11 @@ bool rt950_adv_nxdn_open(rt950_adv_rx_t *r, bool rate9600, uint8_t ran,
 bool rt950_adv_p25_open(rt950_adv_rx_t *r, const p25_follow_cfg_t *cfg,
                         uint16_t counts_per_khz, const rt950_adv_sink_t *sink,
                         void *ctx, uint32_t now_ms);
+/* Explicit access requires a pinned network and a single control pair.
+ * The ordinary open functions remain passive regardless of input flags. */
+bool rt950_p25_join(rt950_adv_rx_t *r, const p25_follow_cfg_t *cfg,
+                    const rt950_adv_sink_t *sink, const p25_follow_hooks_t *hooks, uint32_t now);
+void rt950_p25_tune(uint32_t hz, uint8_t what, uint32_t id, void *ctx);
 /* Call only on the owner's task. Drop ADC samples until the requested
  * receiver frequency is actually tuned, settled, and its DMA queue flushed.
  */
@@ -91,8 +96,7 @@ void rt950_nx_tx_end(rt950_nx_tx_t *t, const uint8_t silence[NXDN_EHR_BYTES]);
 uint16_t rt950_nx_tx_pull(rt950_nx_tx_t *t, int16_t *pcm, uint16_t capacity);
 
 /* Passive Tier III controller. Input is already FEC-decoded DMR signaling,
- * not raw discriminator audio. The existing RT-950 DMR demodulator needs
- * a CSBK/MBC + CACH/SLC extraction path before this can be used on air.
+ * extracted by the RT-950 DMR demodulator and board_rx.c.
  */
 typedef struct {
     t3_cfg_t cfg;
@@ -102,6 +106,7 @@ typedef struct {
     uint32_t settled_at;
 } rt950_t3_rx_t;
 bool rt950_t3_open(rt950_t3_rx_t *t, const t3_cfg_t *cfg, uint32_t now_ms);
+bool rt950_t3_join(rt950_t3_rx_t *t, const t3_cfg_t *cfg, uint32_t now);
 bool rt950_t3_poll(rt950_t3_rx_t *t, uint32_t now_ms, t3_act_t *out);
 bool rt950_t3_retuned(rt950_t3_rx_t *t, uint32_t hz, uint32_t now_ms);
 void rt950_t3_data(rt950_t3_rx_t *t, uint32_t now_ms, uint8_t slot,

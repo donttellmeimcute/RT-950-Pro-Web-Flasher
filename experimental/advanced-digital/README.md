@@ -1,50 +1,44 @@
-# RT-950 Pro advanced digital modes — experimental bring-up
+# RT-950 Pro advanced digital voice
 
-This directory is **not** linked into the distributed BTF image or Web CPS.
-The existing firmware remains unchanged. It is a staged protocol/baseband port
-for the RT-950 Pro's 24 kHz discriminator and DAC interface, not an RF validation.
+The [experimental image and build guide](../../firmware/README.md) use this
+directory with the pinned RadioFoundry source. The original portable bridge
+remains independent of RF control. The radio task owns all retunes, clears
+old voice and DMA state and waits for the new carrier to settle before
+acknowledging it. A grant outside the supported bands is rejected.
 
-| Mode | Staged source | Remaining integration |
+| Monitor | Receive path | Remaining bench tests |
 | --- | --- | --- |
-| NXDN48/96 conventional EHR | soft RX, RAN/group/unit filtering; TX call framing and shaped PCM | board RX/DAC, calibrated PA timing, vocoder queue, mode and native CPS fields |
-| P25 Phase 1 trunk | passive control decoder and grant follower; IMBE voice callback | board retune, queue and UI |
-| P25 Phase 2 trunk | slot-aware passive voice receiver with seed from the follower | board retune, queue, capture and Phase 2 qualification |
-| DMR Tier III | passive grant/state controller over decoded control events | CACH/SLC and CSBK/MBC extraction, board retune, payload voice path |
-| P25 CQPSK simulcast | not implemented | characterize the discriminator vs. coherent complex-I/Q or equivalent equalized reception |
+| NXDN48 / 96 | Adaptive-level EHR decoding, RAN and group selection | Tap level, polarity, sensitivity and speech |
+| P25T | Control, FDMA IMBE and two-slot TDMA AMBE, network seed from control | Site interoperability, acquisition and retune timing |
+| DMR T3 | CACH/SLC, BPTC, CSBK/MBC, learned or fixed plans, slot and color checks | Real site channel definitions and voice continuity |
 
-P25 Phase 1 conventional already exists in the production firmware. Trunked
-registration, affiliation and TX, Phase 2 TX, and DMR Tier III access are **not**
-implemented by this port. All trunking is strictly receive-only. No hardware
-keying functions are reachable. NXDN TX produces only PCM for a calibrated
-baseband tap and does not assert PTT. Only clear EHR voice is handled; EFR is
-not claimed. Keep all current calibration protections and settings ABI.
+The P25T discriminator equalizer is tested with a synthetic delayed copy.
+Coherent CQPSK simulcast performance remains unverified. The default open calls force listening.
+Explicit join calls require a pinned site and channel permissions. The board
+queues sealed control blocks for the radio task and gates group TX on a live
+request and matching grant. The first DAC half carries one Tier III control
+burst while the second holds the session. Granted Tier III voice reuses the
+full ring and returns to control after the release bursts. NXDN uses the same
+[OP25 half-rate encoder](../../firmware/CREDITS.md) as DMR. P25T transmits
+clear Phase 1 group voice only. See the firmware guide for CPS inputs.
 
-## Host qualification
+## Host checks
 
-Use the exact RadioFoundry revision
-`f1f677586a39272b1f1d163c81666c3eb99ceee0` (MIT, RadioFoundry Authors).
-Do not replace the pinned revision used by the production image: this is a
-separate test dependency. From this directory:
+From this directory, set `FLASHER` to the absolute flasher checkout path.
 
 ```sh
 git clone https://github.com/RadioFoundry/RadioFoundry.git third_party/radiofoundry
 git -C third_party/radiofoundry checkout f1f677586a39272b1f1d163c81666c3eb99ceee0
+git -C third_party/radiofoundry apply "$FLASHER/firmware/p25-echo.patch"
 make test
 ```
 
-The test exercises NXDN 48/96 synthesized waveform loopback, group rejection,
-the initial P25 retune handoff and passive Tier III action guards. It does
-not establish on-air interoperability or P25 Phase 2/DMR Tier III reception.
-The P25 follower and Tier III controller must be given monotonic time and
-actual settled-retune acknowledgements from the radio task. The owner must
-not call stop/open recursively from an audio callback.
+The host test checks NXDN waveform loopback and group rejection, P25
+retune ownership and passive Tier III action guards. It also builds
+`test_vectors`, used by the ARM DMA regression test in the firmware guide.
+The test generator reuses the pinned RadioFoundry Phase 2 host fixtures.
+All tests are synthetic. A physical RT-950 Pro and a known signal are
+needed to assess actual reception.
 
-The board integration must use the measured baseband response, not the test's
-nominal 1000 counts/kHz. A stable frequency change must flush old DMA samples,
-voice queues and framer state. Phase 2 calls must use the assigned TDMA slot
-and actual system WACN/System ID/NAC. A Phase 1 discriminator decoder must not
-be advertised as CQPSK simulcast support; a separate measured RF path or
-validated equalization is required.
-
-License: GPL-3.0-or-later for the bridge; RadioFoundry portable protocol and
-air-interface code remains MIT with its original attribution.
+License: GPL-3.0-or-later for the bridge. RadioFoundry protocol, air-interface
+and test sources remain MIT, copyright the RadioFoundry Authors.

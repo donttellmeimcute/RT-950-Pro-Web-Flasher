@@ -28,7 +28,8 @@
     <section class="card" aria-labelledby="image-title">
       <h2 id="image-title">1. Select firmware</h2>
       <button id="experimental-button" type="button" class="secondary" aria-describedby="experimental-details">Select Digital Firmware (Experimental)</button>
-      <p id="experimental-details">RT-950 Pro only. Choose <strong>Setting → Theme → Night Shift Green</strong> for green text on black. The radio checks the battery at startup and once a minute. This build includes the receive audio, signal meter and green RX LED fixes. It includes the front-panel, display and power-switch fixes. Labels and frequencies use embedded fonts. It supports digital PTT transmission and reception for M17, DMR, P25 Phase 1, YSF DN, YSF VW and D-STAR. Configure channels in the <a href="https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/">main Web CPS</a>. Digital RF uses calibrated Low power; physical RF operation still needs hardware testing. <a href="firmware/rt950-digital-source.patch">Source patch</a> · <a href="firmware/README.md">Build and usage details</a></p>
+      <p id="experimental-details">RT-950 Pro only. Includes <strong>NXDN48/96, P25T and DMR Tier III</strong>. New channels start in receive-only mode. Use the <a href="https://github.com/donttellmeimcute/dm32-web-cps-flasher/pull/42">matching Web CPS</a> for calibrated Low-power TX. Enabling trunk access starts registration on the selected network. Use authorized test systems only. P25 Phase 2 remains RX only. RF performance needs hardware testing. <a href="firmware/README.md">Setup and build details</a></p>
+      <p>Voice encoding by <strong>OP25</strong> contributors Max H. Parke (KA1RBI) and Pavel Yazev. <a href="firmware/CREDITS.md">Codec credits, sources and licenses</a></p>
       <label class="file-picker" for="firmware-file">
         <span>Choose a <code>.btf</code> firmware file</span>
         <input id="firmware-file" type="file" accept=".btf,application/octet-stream">
@@ -62,6 +63,6 @@
       <p>Original flasher by <a href="https://github.com/nicsure/RT-950-Pro-Web-Flasher">nicsure</a>. Experimental firmware based on <a href="https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware">Hertzz58's RT-950 Pro firmware</a>.</p>
     </footer>
   </main>
-  <script type="module" src="app.js?v=4cc16b447b7d"></script>
+  <script type="module" src="app.js?v=a1d42c264a0e"></script>
 </body>
 </html>
