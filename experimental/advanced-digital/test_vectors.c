@@ -60,7 +60,34 @@ static void p25(bool tdma)
     }
 }
 
-static void tier3(void)
+static void p25_access(const char *action)
+{
+    for (unsigned i = 0; i < 8; i++) {
+        control((p25_tsbk_t){ .kind = P25_TSBK_NET,
+            .u.net = { .lra = 1, .wacn = 0xa4c21, .sysid = 0x123, .ch = 0x1004 } });
+        if (!strcmp(action,"reg"))
+            control((p25_tsbk_t){ .kind = P25_TSBK_RFSS,
+                .u.site = { .sysid = 0x123, .rfss = 2, .site = 3, .ch = 0x1004 } });
+        else if (!strcmp(action,"accept") || !strcmp(action,"deny"))
+            control((p25_tsbk_t){ .kind = P25_TSBK_REG_RSP, .u.reg = {
+                .rv = !strcmp(action,"deny") ? P25_RV_DENY : P25_RV_ACCEPT,
+                .sysid = 0x123, .id = 123, .addr = 123 } });
+        else if (!strcmp(action,"aff"))
+            control((p25_tsbk_t){ .kind = P25_TSBK_AFF_RSP,
+                .u.aff = { .global = true, .gav = P25_RV_ACCEPT, .tg = 100, .dst = 123 } });
+        else {
+            control((p25_tsbk_t){ .kind = P25_TSBK_IDEN, .u.iden = {
+                .id = 2, .form = !strcmp(action,"tdma") ? P25_OP_IDEN_UP_TDMA : P25_OP_IDEN_UP,
+                .type = 3, .tx_off = -20,
+                .base = 438000000 / 5, .spacing = 100, .bw_khz8 = 100 } });
+            control((p25_tsbk_t){ .kind = P25_TSBK_GRANT, .opcode = P25_OP_GRP_V_GRANT,
+                .u.grant = { .ch = 0x2003, .tg = 100, .src = 123,
+                    .svc = !strcmp(action,"protected") ? P25_SVC_PROTECTED : 0 } });
+        }
+    }
+}
+
+static void tier3(const char *action)
 {
     const t3_syscode_t site = { T3_MODEL_LARGE, 12, 0, T3_PAR_AB };
     const uint8_t sync[] = {0xdf,0xf5,0x7d,0x75,0xdf,0x5d};
@@ -69,7 +96,15 @@ static void tier3(void)
         msg.u.aloha.syscode = t3_syscode_join(&site);
         msg.u.aloha.nrand_wait = msg.u.aloha.backoff = 6;
         msg.u.aloha.version = 2;
-        if (i >= 12 && !(i & 1)) {
+        if (action) {
+            msg.u.aloha.reg = true;
+            if (i >= 4 && !(i & 1) && !strcmp(action,"ack"))
+                msg = (t3_csbk_t){ .lb = true, .op = T3_OP_C_ACKD,
+                    .u.ack = { .reason = T3_RC_REG_ACCEPTED, .dst = 123, .src = T3_ID_REGI } };
+            if (i >= 4 && !(i & 1) && !strcmp(action,"grant"))
+                msg = (t3_csbk_t){ .lb = true, .op = T3_OP_TV_GRANT,
+                    .u.grant = { .lpcn = 4, .slot = 2, .dst = 9, .src = 123 } };
+        } else if (i >= 12 && !(i & 1)) {
             msg = (t3_csbk_t){ .lb = true, .op = T3_OP_TV_GRANT,
                 .u.grant = { .lpcn = 4, .slot = 2, .dst = i < 16 ? 99 : 9, .src = 1234 } };
         }
@@ -164,7 +199,9 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "nx96")) nxdn(true);
     else if (!strcmp(argv[1], "p1")) p25(false);
     else if (!strcmp(argv[1], "p2")) p25(true);
-    else if (!strcmp(argv[1], "t3")) tier3();
+    else if (!strcmp(argv[1], "t3")) tier3(NULL);
+    else if (!strncmp(argv[1], "t3-", 3)) tier3(argv[1]+3);
+    else if (!strncmp(argv[1], "p25-", 4)) p25_access(argv[1]+4);
     else if (!strcmp(argv[1], "p1voice")) phase1_voice();
     else if (!strcmp(argv[1], "p2voice")) phase2_voice();
     else if (!strcmp(argv[1], "t3voice")) tier3_voice();

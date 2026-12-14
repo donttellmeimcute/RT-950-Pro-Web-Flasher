@@ -21,6 +21,18 @@ typedef struct {
 
 bool board_rx_start(uint8_t mode, uint32_t hz, const rt950_channel_config_t *record,
                     dv_output_t out, uint32_t now);
+typedef enum { BOARD_IDLE, BOARD_P25_ISP, BOARD_P25_TALK, BOARD_T3_ACCESS, BOARD_T3_TALK } board_tx_kind_t;
+typedef struct {
+    board_tx_kind_t kind;
+    uint32_t hz, at;
+    uint8_t slot, color, block[12];
+    bool needs_ptt;
+} board_tx_t;
+const char *board_access_status(void);
+bool board_access_ptt(bool down, uint32_t now);
+const board_tx_t *board_access_next(uint32_t now);
+bool board_access_release(uint8_t *block, uint32_t now);
+void board_access_done(bool ok, uint32_t now);
 void board_rx_stop(void);
 bool board_rx_request(uint32_t now, board_tune_t *tune);
 bool board_rx_settled(uint32_t hz, uint32_t now);

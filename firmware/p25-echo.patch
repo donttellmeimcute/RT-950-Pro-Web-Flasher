@@ -127,6 +127,44 @@ index da2de13f..4cbce5ef 100644
  	int8_t sub;				// ... and the rest of it, in 1/16 sample (positive: later)
  	uint16_t scale;				// line units to soft values, x 256 (from the last sync's level)
  	int16_t off;				// the last sync's offset, line units x 256
+diff --git a/core/dmr/trunk/t3_ms.c b/core/dmr/trunk/t3_ms.c
+index 67316617..2a352189 100644
+--- a/core/dmr/trunk/t3_ms.c
++++ b/core/dmr/trunk/t3_ms.c
+@@ -447,6 +447,7 @@ static void follow(t3_ms_t *ms, uint32_t now, const t3_csbk_t *p, const t3_chan_
+ 	ms->call.emergency = g->emergency;
+ 	ms->call.chan = ch;
+ 	ms->call.slot = g->slot;
++	ms->call.offset = g->offset;
+ 	ms->call.start_ms = now;
+ 	ms->call.ours = is_me(ms, g->src);
+ #if CONFIG_DMR_TRUNK_GW
+diff --git a/core/dmr/trunk/t3_ms.h b/core/dmr/trunk/t3_ms.h
+index c993f0df..af7ed555 100644
+--- a/core/dmr/trunk/t3_ms.h
++++ b/core/dmr/trunk/t3_ms.h
+@@ -237,6 +237,7 @@ typedef struct {
+ 	t3_chan_t chan;
+ 	uint8_t slot;
+ 	uint32_t start_ms;
++	bool offset;		// payload slot has offset timing
+ 	bool ours;		// the radio asked for it (it may talk at once, and ends it with P_MAINT)
+ 	bool data;		// a packet data call (PD_GRANT, TD_GRANT): the data service has the slot, PTT doesn't
+ 	bool als;		// an Ambient Listening call to the radio: it transmits until als_end (6.6.2.6.3)
+diff --git a/core/p25/p25_follow.c b/core/p25/p25_follow.c
+index f291d25d..25ea7452 100644
+--- a/core/p25/p25_follow.c
++++ b/core/p25/p25_follow.c
+@@ -640,7 +640,8 @@ static bool acc_grant(p25_follow_t *f, uint8_t op, const p25_grant_t *g, uint32_
+ 	count8(&f->view.req_grant);
+ 	rx = chan_hz(f, g->ch);
+ 	tx = chan_tx_hz(f, g->ch, rx);
+-	if (!rx || !tx || (f->iden[g->ch >> 12].flags & IDEN_TDMA)) {
++	if (!rx || !tx || (f->iden[g->ch >> 12].flags & IDEN_TDMA) ||
++	    (g->has_svc && (g->svc & P25_SVC_PROTECTED) && (c->flags & P25_FOLLOW_SKIP_ENC))) {
+ 		f->view.req = P25_REQ_NO_CHAN;
+ 		return true;
+ 	}
 diff --git a/core/p25/p25_rx.c b/core/p25/p25_rx.c
 index 17d0bf98..36ed5e6e 100644
 --- a/core/p25/p25_rx.c

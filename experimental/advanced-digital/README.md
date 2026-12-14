@@ -1,4 +1,4 @@
-# RT-950 Pro advanced digital receivers
+# RT-950 Pro advanced digital voice
 
 The [experimental image and build guide](../../firmware/README.md) use this
 directory with the pinned RadioFoundry source. The original portable bridge
@@ -13,9 +13,14 @@ acknowledging it. A grant outside the supported bands is rejected.
 | DMR T3 | CACH/SLC, BPTC, CSBK/MBC, learned or fixed plans, slot and color checks | Real site channel definitions and voice continuity |
 
 The P25T discriminator equalizer is tested with a synthetic delayed copy.
-Coherent CQPSK simulcast performance remains unverified. Trunk access, TX,
-affiliation and registration are disabled. The NXDN waveform generator
-is used only on the host. No NXDN transmitter is linked into the BTF.
+Coherent CQPSK simulcast performance remains unverified. The default open calls force listening.
+Explicit join calls require a pinned site and channel permissions. The board
+queues sealed control blocks for the radio task and gates group TX on a live
+request and matching grant. The first DAC half carries one Tier III control
+burst while the second holds the session. Granted Tier III voice reuses the
+full ring and returns to control after the release bursts. NXDN uses the same
+[OP25 half-rate encoder](../../firmware/CREDITS.md) as DMR. P25T transmits
+clear Phase 1 group voice only. See the firmware guide for CPS inputs.
 
 ## Host checks
 

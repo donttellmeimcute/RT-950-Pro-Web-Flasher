@@ -9,8 +9,11 @@ based on [Hertzz58's RT-950 Pro firmware](https://github.com/Hertzz58/Radtel-RT9
 The experimental image supports the [main Web CPS editor](https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/)
 through its native RT-950 configuration protocol. It implements digital PTT
 transmission for M17, DMR, P25 Phase 1, YSF DN, YSF VW and D-STAR, using
-calibrated Low power. It also receives NXDN48/96 EHR and follows P25 Phase 1/2
-and DMR Tier III group calls in experimental monitor modes. See the [firmware guide](firmware/README.md) for the
+calibrated Low power. It adds clear NXDN48/96 group RX/TX and opt-in registration
+and group TX on authorized P25 Phase 1 and aligned DMR Tier III systems. P25
+Phase 2 reception follows the granted slot. New channels default to RX only.
+The speech encoders come from [OP25](firmware/CREDITS.md), including the work
+of Max H. Parke (KA1RBI) and Pavel Yazev. See the [firmware guide](firmware/README.md) for the
 mode limits, setup and software test evidence. Physical radio operation is
 still experimental and has not been verified on an RT-950 Pro.
 

@@ -182,7 +182,7 @@ bool rt950_adv_nxdn_open(rt950_adv_rx_t *r, bool rate9600, uint8_t ran,
     return r->open;
 }
 
-static void request_tune(uint32_t hz, uint8_t what, uint32_t id, void *ctx)
+void rt950_p25_tune(uint32_t hz, uint8_t what, uint32_t id, void *ctx)
 {
     rt950_adv_rx_t *r = ctx;
     /* The hook runs within a decoder callback. Never change its framer or
@@ -194,7 +194,7 @@ static void request_tune(uint32_t hz, uint8_t what, uint32_t id, void *ctx)
     r->tune_pending = true;
 }
 
-static const p25_follow_hooks_t p25_hooks = { .tune = request_tune };
+static const p25_follow_hooks_t p25_hooks = { .tune = rt950_p25_tune };
 
 bool rt950_adv_p25_open(rt950_adv_rx_t *r, const p25_follow_cfg_t *cfg,
                         uint16_t counts, const rt950_adv_sink_t *sink,
@@ -216,6 +216,22 @@ bool rt950_adv_p25_open(rt950_adv_rx_t *r, const p25_follow_cfg_t *cfg,
     r->now_ms = now_ms;
     r->following = r->open = true;
     p25_follow_begin(&r->follow, &r->cfg, &p25_hooks, r, now_ms);
+    return true;
+}
+
+bool rt950_p25_join(rt950_adv_rx_t *r, const p25_follow_cfg_t *cfg,
+                    const rt950_adv_sink_t *sink, const p25_follow_hooks_t *hooks, uint32_t now)
+{
+    if (!cfg || !hooks || !hooks->send || hooks->tune != rt950_p25_tune ||
+        cfg->ncc != 1 || !cfg->cc || !cfg->cc->tx_hz || !cfg->cc->hz ||
+        !cfg->unit_id || cfg->unit_id >= 0xffffff || !cfg->talk_group ||
+        !cfg->wacn || cfg->wacn > 0xfffff || !cfg->sysid || cfg->sysid > 0xfff ||
+        cfg->nac > 0xfff || cfg->nac == P25_NAC_ANY || cfg->nac == P25_NAC_REPEAT_ANY ||
+        !rt950_adv_p25_open(r, cfg, 0, sink, NULL, now))
+        return false;
+    p25_follow_end(&r->follow);
+    r->cfg.flags = P25_FOLLOW_SKIP_ENC | P25_FOLLOW_NO_UNIT | P25_FOLLOW_TX;
+    p25_follow_begin(&r->follow, &r->cfg, hooks, r, now);
     return true;
 }
 
@@ -340,7 +356,7 @@ uint16_t rt950_nx_tx_pull(rt950_nx_tx_t *t, int16_t *pcm, uint16_t capacity)
     return n;
 }
 
-/* DMR Tier III: all access is disabled, including unsolicited TX actions. */
+/* Default entry is passive, even if the caller passed transmit flags. */
 bool rt950_t3_open(rt950_t3_rx_t *t, const t3_cfg_t *cfg, uint32_t now)
 {
     if (!t || !cfg || !cfg->nctrl || cfg->nctrl > T3_CTRL_MAX ||
@@ -361,6 +377,20 @@ bool rt950_t3_open(rt950_t3_rx_t *t, const t3_cfg_t *cfg, uint32_t now)
     return true;
 }
 
+bool rt950_t3_join(rt950_t3_rx_t *t, const t3_cfg_t *cfg, uint32_t now)
+{
+    if (!cfg || !cfg->own_id || cfg->nctrl != 1 || !cfg->ctrl[0].tx_hz ||
+        cfg->ctrl[0].cc > 15 || cfg->ntg != 1 || !cfg->tg[0].id ||
+        cfg->auth.nsites != 1 || !cfg->plan.fixed.split_hz ||
+        !rt950_t3_open(t, cfg, now))
+        return false;
+    t3_ms_stop(&t->ms);
+    t->cfg.opts = T3_OPT_NO_ROAM;
+    t->cfg.tg[0].flags = T3_TG_LISTEN | T3_TG_TALK;
+    t3_ms_start(&t->ms, &t->cfg, now);
+    return true;
+}
+
 bool rt950_t3_poll(rt950_t3_rx_t *t, uint32_t now, t3_act_t *out)
 {
     if (!t || !t->open || !out)
@@ -372,6 +402,10 @@ bool rt950_t3_poll(rt950_t3_rx_t *t, uint32_t now, t3_act_t *out)
     t3_act_t act;
     if (!t3_ms_poll(&t->ms, now, &act))
         return false;
+    if (act.type == T3_ACT_SEND && !(t->cfg.opts & T3_OPT_LISTEN_ONLY)) {
+        *out = act;
+        return true;
+    }
     if (act.type != T3_ACT_TUNE)
         return false;
     t->tune = act;

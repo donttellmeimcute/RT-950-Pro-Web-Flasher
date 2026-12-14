@@ -28,7 +28,8 @@
     <section class="card" aria-labelledby="image-title">
       <h2 id="image-title">1. Select firmware</h2>
       <button id="experimental-button" type="button" class="secondary" aria-describedby="experimental-details">Select Digital Firmware (Experimental)</button>
-      <p id="experimental-details">RT-950 Pro only. New receive-only modes include <strong>NXDN48, NXDN96, P25T (Phase 1/2) and DMR Tier III</strong>. Choose a mode under VFO &amp; CH → Modulation. Monitor modes require the updated <a href="https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/">Web CPS</a> for saved channel settings. Existing M17, DMR, conventional P25, YSF DN/VW and D-STAR support calibrated Low-power PTT. RF operation still needs hardware testing. <a href="firmware/README.md">Setup, source and build details</a></p>
+      <p id="experimental-details">RT-950 Pro only. Includes <strong>NXDN48/96, P25T and DMR Tier III</strong>. New channels start in receive-only mode. Use the <a href="https://github.com/donttellmeimcute/dm32-web-cps-flasher/pull/42">matching Web CPS</a> for calibrated Low-power TX. Enabling trunk access starts registration on the selected network. Use authorized test systems only. P25 Phase 2 remains RX only. RF performance needs hardware testing. <a href="firmware/README.md">Setup and build details</a></p>
+      <p>Voice encoding by <strong>OP25</strong> contributors Max H. Parke (KA1RBI) and Pavel Yazev. <a href="firmware/CREDITS.md">Codec credits, sources and licenses</a></p>
       <label class="file-picker" for="firmware-file">
         <span>Choose a <code>.btf</code> firmware file</span>
         <input id="firmware-file" type="file" accept=".btf,application/octet-stream">
@@ -62,6 +63,6 @@
       <p>Original flasher by <a href="https://github.com/nicsure/RT-950-Pro-Web-Flasher">nicsure</a>. Experimental firmware based on <a href="https://github.com/Hertzz58/Radtel-RT950-Pro-Firmware">Hertzz58's RT-950 Pro firmware</a>.</p>
     </footer>
   </main>
-  <script type="module" src="app.js?v=95da2e33d6ab"></script>
+  <script type="module" src="app.js?v=a1d42c264a0e"></script>
 </body>
 </html>
